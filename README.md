@@ -49,6 +49,6 @@ bun run zip:extension
 python3 store/render.py   # regenerate store images and the social card
 ```
 
-Set `WXT_GOOGLE_OAUTH_CLIENT_ID` in `packages/extension/.env.local` to enable Google sign-in. Domain language is in [CONTEXT.md](CONTEXT.md) and decisions in [docs/adr](docs/adr).
+Set `WXT_GOOGLE_OAUTH_CLIENT_ID` in `packages/extension/.env.local` to enable Google sign-in. Domain language is in [GLOSSARY.md](GLOSSARY.md) and decisions in [docs/adr](docs/adr).
 
 ADP Shifts is an independent project, not affiliated with ADP, Inc. or Google LLC. MIT licensed.
