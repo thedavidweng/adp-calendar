@@ -97,6 +97,9 @@
       }
     }
   },
+  "adpErrorNoDetail": {
+    "message": "ADP could not return the schedule. Try again later."
+  },
   "googleAuth": {
     "message": "Google access was revoked. Use Sync now to reconnect Google."
   },

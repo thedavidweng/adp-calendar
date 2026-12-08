@@ -45,6 +45,7 @@ export type MessageKey =
   | 'positionInvalid'
   | 'shapeDrift'
   | 'adpError'
+  | 'adpErrorNoDetail'
   | 'googleAuth'
   | 'calendarMissing'
   | 'conflict'
@@ -147,7 +148,7 @@ export function syncStatusText(result: PopupSyncResult, translate: Translator): 
     case 'shape-drift':
       return translate('shapeDrift');
     case 'adp-error':
-      return translate('adpError', result.description);
+      return result.description ? translate('adpError', result.description) : translate('adpErrorNoDetail');
     case 'google-auth':
       return translate('googleAuth');
     case 'calendar-missing':

@@ -430,4 +430,18 @@ describe('userscript Export panel', () => {
     expect(state.saved).toBe('POS-0001');
     expect(ui.downloads).toEqual([]);
   });
+
+  it('asks to try again later when ADP gives no failure description', async () => {
+    const ui = fakeDom([]);
+    const shell = startUserscript({
+      dom: ui.dom,
+      state: memoryState('POS-0001'),
+      runExport: async () => ({ ok: false, reason: 'adp-error', description: '' }),
+    });
+
+    await shell.rescan();
+    await ui.click();
+
+    expect(ui.view().message).toEqual({ text: 'ADP could not return the schedule. Try again later.', tone: 'error' });
+  });
 });

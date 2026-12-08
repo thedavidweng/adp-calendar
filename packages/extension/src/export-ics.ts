@@ -13,7 +13,8 @@ export type ExportMessageKey =
   | 'noSchedule'
   | 'positionInvalid'
   | 'shapeDrift'
-  | 'adpError';
+  | 'adpError'
+  | 'adpErrorNoDetail';
 
 type Translator = (key: ExportMessageKey, substitution?: string | string[]) => string;
 
@@ -52,7 +53,7 @@ export function exportStatusText(result: PopupExportResult, translate: Translato
     case 'shape-drift':
       return translate('shapeDrift');
     case 'adp-error':
-      return translate('adpError', result.description);
+      return result.description ? translate('adpError', result.description) : translate('adpErrorNoDetail');
     case 'export-failed':
       return translate('exportFailed');
   }
