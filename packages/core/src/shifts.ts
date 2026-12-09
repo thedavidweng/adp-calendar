@@ -47,7 +47,7 @@ export function parseShifts(body: unknown): ParseShiftsResult {
     if (failureMentionsPosition(data)) {
       return { ok: false, reason: 'position-invalid' };
     }
-    const description = typeof data.statusDescription === 'string' ? data.statusDescription : 'adp-error';
+    const description = typeof data.statusDescription === 'string' ? data.statusDescription : '';
     return { ok: false, reason: 'adp-error', description };
   }
   if (!Array.isArray(data.details)) {

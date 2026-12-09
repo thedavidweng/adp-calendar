@@ -131,6 +131,13 @@ describe('Export ADP outcomes', () => {
     expect(state.position()).toBe('POS-0001');
   });
 
+  it('reports an empty description when ADP fails without a statusDescription', async () => {
+    const body = { status: 'success', data: { status: 'failure', statusCode: 500 } };
+    const { result } = await exportBody({ kind: 'json', body });
+
+    expect(result).toEqual({ ok: false, reason: 'adp-error', description: '' });
+  });
+
   it('reports shape drift when a success body is missing shiftDefinitions', async () => {
     const body = structuredClone(october) as {
       data: { details: Array<Record<string, unknown>> };

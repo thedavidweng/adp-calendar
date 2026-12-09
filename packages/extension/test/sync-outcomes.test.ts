@@ -157,6 +157,9 @@ describe('popup Sync outcomes', () => {
     expect(syncStatusText({ ok: false, reason: 'position-invalid' }, translate)).toContain('Open Calendar in ADP again');
     expect(syncStatusText({ ok: false, reason: 'shape-drift' }, translate)).toContain('ADP changed its data format');
     expect(syncStatusText({ ok: false, reason: 'google-auth' }, translate)).toContain('reconnect Google');
+    expect(syncStatusText({ ok: false, reason: 'adp-error', description: '' }, translate)).toBe(
+      'ADP could not return the schedule. Try again later.',
+    );
     expect(messages.reportIssue?.message).toBe('Report an issue');
     expect(REPORT_ISSUE_URL).toBe('https://github.com/thedavidweng/adp-calendar/issues/new');
     for (const result of results) {

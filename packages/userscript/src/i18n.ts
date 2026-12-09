@@ -16,6 +16,9 @@ const messages = {
 } as const;
 
 export function adpErrorMessage(description: string): string {
+  if (!description) {
+    return 'ADP could not return the schedule. Try again later.';
+  }
   return `ADP could not return the schedule: ${description}`;
 }
 
