@@ -3,6 +3,8 @@ import { tzlib_get_ical_block } from 'timezones-ical-library';
 import { addDays } from './schedule-range.ts';
 import type { HolidayEvent, ShiftEvent } from './shifts.ts';
 
+const vtimezones = new Map<string, string>();
+
 export function shiftsToIcs(
   shifts: readonly ShiftEvent[],
   holidays: readonly HolidayEvent[],
@@ -44,10 +46,15 @@ export function shiftsToIcs(
 }
 
 function vtimezone(timeZone: string): string {
+  const cached = vtimezones.get(timeZone);
+  if (cached) {
+    return cached;
+  }
   const block = tzlib_get_ical_block(timeZone);
   const text = Array.isArray(block) ? block[0] : block;
   if (!text || !text.includes('BEGIN:VTIMEZONE')) {
     throw new Error(`No VTIMEZONE for ${timeZone}`);
   }
+  vtimezones.set(timeZone, text);
   return text;
 }

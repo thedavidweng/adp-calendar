@@ -1,4 +1,6 @@
+import { isRecord, unwrapMonthlyViewDetails } from './adp-envelope.ts';
 import { addDays } from './schedule-range.ts';
+import { compareWall, addSeconds, isHms, isIsoDate, timeFromHour } from './shift-time.ts';
 
 export interface ShiftEvent {
   uid: string;
@@ -31,27 +33,10 @@ interface ShiftDefinition {
   outTime: string;
 }
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const HMS = /^(\d{2}):(\d{2}):(\d{2})$/;
-
 export function parseShifts(body: unknown): ParseShiftsResult {
-  if (!isRecord(body) || !isRecord(body.data)) {
-    return { ok: false, reason: 'shape-drift' };
-  }
-  const data = body.data;
-  // err_nonTimeEmployee also names field positionId; that is an empty schedule, not an invalid Position.
-  if (data.statusDescription === 'err_nonTimeEmployee') {
-    return { ok: false, reason: 'no-schedule' };
-  }
-  if (data.status === 'failure' || data.statusCode !== 200) {
-    if (failureMentionsPosition(data)) {
-      return { ok: false, reason: 'position-invalid' };
-    }
-    const description = typeof data.statusDescription === 'string' ? data.statusDescription : '';
-    return { ok: false, reason: 'adp-error', description };
-  }
-  if (!Array.isArray(data.details)) {
-    return { ok: false, reason: 'shape-drift' };
+  const envelope = unwrapMonthlyViewDetails(body);
+  if (!envelope.ok) {
+    return envelope;
   }
 
   const shifts: ShiftEvent[] = [];
@@ -59,7 +44,7 @@ export function parseShifts(body: unknown): ParseShiftsResult {
   const seenShifts = new Set<string>();
   const seenHolidays = new Set<string>();
   const usedHolidayIds = new Set<string>();
-  for (const detail of data.details) {
+  for (const detail of envelope.details) {
     if (!isRecord(detail) || !Array.isArray(detail.shiftDefinitions) || !Array.isArray(detail.positionShiftAssignments)) {
       return { ok: false, reason: 'shape-drift' };
     }
@@ -103,41 +88,6 @@ export function parseShifts(body: unknown): ParseShiftsResult {
   return { ok: true, shifts, holidays };
 }
 
-function failureMentionsPosition(data: Record<string, unknown>): boolean {
-  if (typeof data.statusDescription === 'string' && data.statusDescription.includes('positionId')) {
-    return true;
-  }
-  if (!Array.isArray(data.details)) {
-    return false;
-  }
-  for (const detail of data.details) {
-    if (!isRecord(detail)) {
-      continue;
-    }
-    if (typeof detail.err_msg === 'string' && detail.err_msg.includes('positionId')) {
-      return true;
-    }
-    if (!Array.isArray(detail.messages)) {
-      continue;
-    }
-    for (const message of detail.messages) {
-      if (typeof message === 'string' && message.includes('positionId')) {
-        return true;
-      }
-      if (!isRecord(message)) {
-        continue;
-      }
-      if (message.field === 'positionId') {
-        return true;
-      }
-      if (typeof message.message === 'string' && message.message.includes('positionId')) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 function readDefinition(value: unknown): { id: string; definition: ShiftDefinition } | null {
   if (!isRecord(value) || typeof value.shiftReferenceId !== 'string' || value.shiftReferenceId.length === 0) {
     return null;
@@ -178,7 +128,7 @@ function readHolidayList(value: unknown): Array<{ title: string; date: string }>
 }
 
 function readHoliday(value: unknown): { title: string; date: string } | null {
-  if (!isRecord(value) || typeof value.date !== 'string' || !DATE.test(value.date)) {
+  if (!isRecord(value) || typeof value.date !== 'string' || !isIsoDate(value.date)) {
     return null;
   }
   if (typeof value.description !== 'string') {
@@ -213,10 +163,10 @@ function readShift(value: unknown, definitions: Map<string, ShiftDefinition>): S
   if (typeof shiftObjectId !== 'string' || shiftObjectId.length === 0) {
     return null;
   }
-  if (typeof shiftDate !== 'string' || !DATE.test(shiftDate)) {
+  if (typeof shiftDate !== 'string' || !isIsoDate(shiftDate)) {
     return null;
   }
-  if (typeof shiftEndDate !== 'string' || !DATE.test(shiftEndDate)) {
+  if (typeof shiftEndDate !== 'string' || !isIsoDate(shiftEndDate)) {
     return null;
   }
   if (typeof shiftReferenceId !== 'string') {
@@ -288,63 +238,4 @@ function shiftDescription(definition: ShiftDefinition | undefined, status: unkno
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-function timeFromHour(value: unknown): string | null {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 235959) {
-    return null;
-  }
-  const digits = String(value).padStart(6, '0');
-  const time = `${digits.slice(0, 2)}:${digits.slice(2, 4)}:${digits.slice(4, 6)}`;
-  return isHms(time) ? time : null;
-}
-
-function addSeconds(date: string, time: string, seconds: number): { date: string; time: string } | null {
-  const match = HMS.exec(time);
-  if (!match || !Number.isFinite(seconds)) {
-    return null;
-  }
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const secs = Number(match[3]);
-  if (hours > 23 || minutes > 59 || secs > 59) {
-    return null;
-  }
-  let total = hours * 3600 + minutes * 60 + secs + seconds;
-  let dayOffset = Math.floor(total / 86400);
-  total %= 86400;
-  if (total < 0) {
-    total += 86400;
-    dayOffset -= 1;
-  }
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return {
-    date: addDays(date, dayOffset),
-    time: `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`,
-  };
-}
-
-function compareWall(dateA: string, timeA: string, dateB: string, timeB: string): number {
-  if (dateA !== dateB) {
-    return dateA < dateB ? -1 : 1;
-  }
-  if (timeA !== timeB) {
-    return timeA < timeB ? -1 : 1;
-  }
-  return 0;
-}
-
-function isHms(value: string): boolean {
-  const match = HMS.exec(value);
-  if (!match) {
-    return false;
-  }
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const seconds = Number(match[3]);
-  return hours <= 23 && minutes <= 59 && seconds <= 59;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
