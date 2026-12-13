@@ -613,6 +613,97 @@ describe('Shift Calendar reconciliation', () => {
   });
 });
 
+describe('bounded-concurrency reconciliation', () => {
+  function manyShiftsFixture(count: number): unknown {
+    return mutate(octoberFixture, ({ shifts }) => {
+      const base = shifts.find((item) => item.shiftObjectId === 'shiftobj-4');
+      if (!base) {
+        throw new Error('missing shiftobj-4');
+      }
+      shifts.length = 0;
+      let day = 5;
+      let month = 10;
+      for (let i = 0; i < count; i += 1) {
+        const date = `2026-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        shifts.push({ ...base, shiftObjectId: `shiftobj-many-${i}`, shiftDate: date, shiftEndDate: date });
+        day += 1;
+        if (month === 10 && day > 31) {
+          day = 1;
+          month = 11;
+        }
+      }
+    });
+  }
+
+  it('keeps at most 6 writes in flight across 25 inserted events', async () => {
+    const calendar = memoryCalendar();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const insert = calendar.insert.bind(calendar);
+    calendar.insert = async (calendarId, item) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      await insert(calendarId, item);
+      inFlight -= 1;
+    };
+
+    const result = await syncSchedule(syncInput(calendar, manyShiftsFixture(25)));
+
+    expect(result).toMatchObject({ ok: true, created: 26 });
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(6);
+  });
+
+  it('counts concurrent conflict fallbacks as restored', async () => {
+    const calendar = memoryCalendar();
+    await syncSchedule(syncInput(calendar));
+    for (const id of ['adpsshiftobj-4', 'adpsshiftobj-5', 'adpsshiftobj-6']) {
+      const stored = event(calendar, id);
+      if (!stored) {
+        throw new Error(`missing ${id}`);
+      }
+      stored.status = 'cancelled';
+    }
+    calendar.writes.length = 0;
+    const list = calendar.list.bind(calendar);
+    calendar.list = async (...args) =>
+      (await list(...args)).filter((item) => !['adpsshiftobj-4', 'adpsshiftobj-5', 'adpsshiftobj-6'].includes(item.id));
+
+    const result = await syncSchedule(syncInput(calendar));
+
+    expect(result).toMatchObject({ ok: true, created: 0, updated: 0, restored: 3, deleted: 0 });
+    expect(calendar.conflicts).toBe(3);
+    for (const id of ['adpsshiftobj-4', 'adpsshiftobj-5', 'adpsshiftobj-6']) {
+      expect(event(calendar, id)?.status).toBe('confirmed');
+    }
+  });
+
+  it('propagates a mid-batch ShiftCalendarError as the Sync reason', async () => {
+    const calendar = memoryCalendar();
+    await syncSchedule(syncInput(calendar));
+    const edited = event(calendar, 'adpsshiftobj-4');
+    const moved = event(calendar, 'adpsshiftobj-5');
+    if (!edited || !moved) {
+      throw new Error('missing shifts');
+    }
+    edited.title = 'Hand-edited';
+    moved.title = 'Also hand-edited';
+    calendar.writes.length = 0;
+    const update = calendar.update.bind(calendar);
+    calendar.update = async (calendarId, item) => {
+      if (item.id === 'adpsshiftobj-5') {
+        throw new ShiftCalendarError('google-error');
+      }
+      return update(calendarId, item);
+    };
+
+    const result = await syncSchedule(syncInput(calendar));
+
+    expect(result).toEqual({ ok: false, reason: 'google-error' });
+  });
+});
+
 describe('ADP Session re-auth', () => {
   function deadInput(instant: string, diagnostics: SyncDiagnostics, history: SyncHistory) {
     return {
