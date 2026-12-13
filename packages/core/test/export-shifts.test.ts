@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { shiftsToIcs } from '../src/ics.ts';
 import { exportSchedule, type AdpSource, type StateStore } from '../src/index.ts';
+import { parseShifts } from '../src/shifts.ts';
 
 const fixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -199,6 +201,20 @@ describe('Export of Shifts', () => {
     expect(event).toContain(`DTEND;TZID=${timeZone}:20260928T010000`);
   });
 
+  it('rolls a Shift over when its end wall time equals its start', async () => {
+    const zeroLength = mutate(octoberFixture, ({ shiftDefinitions }) => {
+      const closing = shiftDefinitions.find((definition) => definition.shiftReferenceId === 'shiftref-2');
+      if (!closing) {
+        throw new Error('fixture is missing Shift Definitions');
+      }
+      closing.outTime = closing.inTime;
+    });
+
+    const event = await shiftEvent(zeroLength, 'adpsshiftobj-1@adp-schedule-export');
+    expect(event).toContain(`DTSTART;TZID=${timeZone}:20260927T153000`);
+    expect(event).toContain(`DTEND;TZID=${timeZone}:20260928T153000`);
+  });
+
   it('falls back to inTimeHour and worked seconds when the Shift Definition is missing', async () => {
     const missing = mutate(octoberFixture, ({ shiftDefinitions }) => {
       const index = shiftDefinitions.findIndex((definition) => definition.shiftReferenceId === 'shiftref-2');
@@ -228,6 +244,45 @@ describe('Export of Shifts', () => {
     expect(event).toContain(`DTSTART;TZID=${timeZone}:20260927T153000`);
     expect(event).toContain(`DTEND;TZID=${timeZone}:20260927T213000`);
     expect(event).toContain('SUMMARY:Shift');
+  });
+
+  it('wraps fallback inTimeHour shifts across negative and multi-day durations', () => {
+    const fallback = mutate(octoberFixture, ({ shiftDefinitions, shifts }) => {
+      shiftDefinitions.splice(0);
+      const negative = shifts.find((shift) => shift.shiftObjectId === 'shiftobj-1');
+      const multiDay = shifts.find((shift) => shift.shiftObjectId === 'shiftobj-2');
+      if (!negative || !multiDay) {
+        throw new Error('fixture is missing Shifts');
+      }
+      negative.shiftWorkedTotalSeconds = -180000;
+      multiDay.shiftWorkedTotalSeconds = 180000;
+    });
+
+    const parsed = parseShifts(fallback);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(parsed.shifts.find((shift) => shift.uid === 'adpsshiftobj-1@adp-schedule-export')).toMatchObject({
+      start: '2026-09-27T15:30:00',
+      end: '2026-09-25T13:30:00',
+    });
+    expect(parsed.shifts.find((shift) => shift.uid === 'adpsshiftobj-2@adp-schedule-export')).toMatchObject({
+      start: '2026-09-29T17:00:00',
+      end: '2026-10-01T19:00:00',
+    });
+  });
+
+  it('returns identical ICS text across repeated exports in one time zone', () => {
+    const parsed = parseShifts(octoberFixture);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    const first = shiftsToIcs(parsed.shifts, parsed.holidays, timeZone);
+    for (let index = 0; index < 20; index += 1) {
+      expect(shiftsToIcs(parsed.shifts, parsed.holidays, timeZone)).toBe(first);
+    }
   });
 
   it('keeps a Shift that already ends on a later date', async () => {
