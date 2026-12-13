@@ -13,37 +13,24 @@ import { createTokenStore } from '../storage.ts';
 import { isPopupSyncResult, syncStatusText, type MessageKey } from '../sync-status.ts';
 import { openSyncPopup } from '../open-sync-popup.ts';
 
-const title = required('#title');
-const adpTitle = required('#adp-title');
-const adpBody = required('#adp-body');
-const openAdp = requiredButton('#open-adp');
-const adpConfirmed = required('#adp-confirmed');
-const googleSignOut = requiredButton('#google-sign-out');
-const useBrowserTimeZone = requiredButton('#use-browser-time-zone');
-const scheduleTitle = required('#schedule-title');
-const scheduleBody = required('#schedule-body');
-const openSchedule = requiredButton('#open-schedule');
-const positionCaptured = required('#position-captured');
-const googleTitle = required('#google-title');
-const googleBody = required('#google-body');
-const connectGoogle = requiredButton('#connect-google');
-const googleConnected = required('#google-connected');
-const googleStatus = required('#google-status');
-const syncTitle = required('#sync-title');
-const syncBody = required('#sync-body');
-const firstSync = requiredButton('#first-sync');
-const syncDone = required('#sync-done');
-const syncStatus = required('#sync-status');
-const done = required('#done');
-const settingsTitle = required('#settings-title');
-const timeZoneLabel = required('#time-zone-label');
-const timeZoneInput = requiredSelect('#time-zone');
-const timeZoneHelp = required('#time-zone-help');
-const saveTimeZoneButton = requiredButton('#save-time-zone');
-const timeZoneStatus = required('#time-zone-status');
-const disconnectHelp = required('#disconnect-help');
-const disconnectButton = requiredButton('#disconnect');
-const disconnectStatus = required('#disconnect-status');
+const openAdp = required('#open-adp', HTMLButtonElement);
+const adpConfirmed = required('#adp-confirmed', HTMLElement);
+const googleSignOut = required('#google-sign-out', HTMLButtonElement);
+const useBrowserTimeZone = required('#use-browser-time-zone', HTMLButtonElement);
+const openSchedule = required('#open-schedule', HTMLButtonElement);
+const positionCaptured = required('#position-captured', HTMLElement);
+const connectGoogle = required('#connect-google', HTMLButtonElement);
+const googleConnected = required('#google-connected', HTMLElement);
+const googleStatus = required('#google-status', HTMLElement);
+const firstSync = required('#first-sync', HTMLButtonElement);
+const syncDone = required('#sync-done', HTMLElement);
+const syncStatus = required('#sync-status', HTMLElement);
+const done = required('#done', HTMLElement);
+const timeZoneInput = required('#time-zone', HTMLSelectElement);
+const saveTimeZoneButton = required('#save-time-zone', HTMLButtonElement);
+const timeZoneStatus = required('#time-zone-status', HTMLElement);
+const disconnectButton = required('#disconnect', HTMLButtonElement);
+const disconnectStatus = required('#disconnect-status', HTMLElement);
 
 const storage = extensionStorage();
 let timeZoneDirty = false;
@@ -57,35 +44,41 @@ function browserZone(): string {
 }
 
 document.title = translate('onboardingTitle');
-title.textContent = document.title;
-adpTitle.textContent = translate('adpSignedInTitle');
-adpBody.textContent = translate('adpSignedInBody');
-openAdp.textContent = translate('openAdpSignIn');
-adpConfirmed.textContent = translate('adpAccessConfirmed');
-googleSignOut.textContent = translate('googleSignOut');
-useBrowserTimeZone.textContent = translate('useBrowserTimeZone');
-required('#calendar-guide').setAttribute('aria-label', translate('calendarGuide'));
-required('#calendar-guide-caption').textContent = translate('calendarGuideCaption');
-required('#calendar-nav').textContent = translate('calendarNav');
-required('#things-to-do-nav').textContent = translate('thingsToDoNav');
-scheduleTitle.textContent = translate('myScheduleTitle');
-scheduleBody.textContent = translate('myScheduleBody');
-openSchedule.textContent = translate('openWorkforceNow');
-positionCaptured.textContent = translate('positionCaptured');
-googleTitle.textContent = translate('connectGoogleTitle');
-googleBody.textContent = translate('connectGoogleBody');
-connectGoogle.textContent = translate('connectGoogle');
-syncTitle.textContent = translate('firstSyncTitle');
-syncBody.textContent = translate('firstSyncBody');
-firstSync.textContent = translate('runFirstSync');
-syncDone.textContent = translate('firstSyncDone');
-done.textContent = translate('onboardingDone');
-settingsTitle.textContent = translate('settingsTitle');
-timeZoneLabel.textContent = translate('timeZoneLabel');
-timeZoneHelp.textContent = translate('timeZoneHelp');
-saveTimeZoneButton.textContent = translate('saveTimeZone');
-disconnectHelp.textContent = translate('disconnectHelp');
-disconnectButton.textContent = translate('disconnect');
+required('#title', HTMLElement).textContent = document.title;
+
+const STATIC_TEXT: ReadonlyArray<[HTMLElement, OnboardingMessageKey | MessageKey]> = [
+  [required('#adp-title', HTMLElement), 'adpSignedInTitle'],
+  [required('#adp-body', HTMLElement), 'adpSignedInBody'],
+  [openAdp, 'openAdpSignIn'],
+  [adpConfirmed, 'adpAccessConfirmed'],
+  [googleSignOut, 'googleSignOut'],
+  [useBrowserTimeZone, 'useBrowserTimeZone'],
+  [required('#calendar-guide-caption', HTMLElement), 'calendarGuideCaption'],
+  [required('#calendar-nav', HTMLElement), 'calendarNav'],
+  [required('#things-to-do-nav', HTMLElement), 'thingsToDoNav'],
+  [required('#schedule-title', HTMLElement), 'myScheduleTitle'],
+  [required('#schedule-body', HTMLElement), 'myScheduleBody'],
+  [openSchedule, 'openWorkforceNow'],
+  [positionCaptured, 'positionCaptured'],
+  [required('#google-title', HTMLElement), 'connectGoogleTitle'],
+  [required('#google-body', HTMLElement), 'connectGoogleBody'],
+  [connectGoogle, 'connectGoogle'],
+  [required('#sync-title', HTMLElement), 'firstSyncTitle'],
+  [required('#sync-body', HTMLElement), 'firstSyncBody'],
+  [firstSync, 'runFirstSync'],
+  [syncDone, 'firstSyncDone'],
+  [done, 'onboardingDone'],
+  [required('#settings-title', HTMLElement), 'settingsTitle'],
+  [required('#time-zone-label', HTMLElement), 'timeZoneLabel'],
+  [required('#time-zone-help', HTMLElement), 'timeZoneHelp'],
+  [saveTimeZoneButton, 'saveTimeZone'],
+  [required('#disconnect-help', HTMLElement), 'disconnectHelp'],
+  [disconnectButton, 'disconnect'],
+];
+for (const [element, key] of STATIC_TEXT) {
+  element.textContent = translate(key);
+}
+required('#calendar-guide', HTMLElement).setAttribute('aria-label', translate('calendarGuide'));
 
 openAdp.addEventListener('click', () => {
   void browser.tabs.create({ url: 'https://workforcenow.adp.com/' });
@@ -136,9 +129,11 @@ firstSync.addEventListener('click', () => {
 });
 
 const zones = new Set([browserZone(), ...Intl.supportedValuesOf('timeZone')]);
+const zoneOptions = document.createDocumentFragment();
 for (const zone of [...zones].sort()) {
-  timeZoneInput.add(new Option(zone.replaceAll('_', ' '), zone));
+  zoneOptions.append(new Option(zone.replaceAll('_', ' '), zone));
 }
+timeZoneInput.append(zoneOptions);
 
 useBrowserTimeZone.addEventListener('click', () => {
   void saveTimeZone(storage, '').then(() => {
@@ -256,25 +251,9 @@ function failed() {
   return { ok: false as const, reason: 'sync-failed' as const };
 }
 
-function required(selector: string): HTMLElement {
+function required<T extends Element>(selector: string, type: new () => T): T {
   const element = document.querySelector(selector);
-  if (!(element instanceof HTMLElement)) {
-    throw new Error(`Onboarding page is missing ${selector}`);
-  }
-  return element;
-}
-
-function requiredButton(selector: string): HTMLButtonElement {
-  const element = document.querySelector(selector);
-  if (!(element instanceof HTMLButtonElement)) {
-    throw new Error(`Onboarding page is missing ${selector}`);
-  }
-  return element;
-}
-
-function requiredSelect(selector: string): HTMLSelectElement {
-  const element = document.querySelector(selector);
-  if (!(element instanceof HTMLSelectElement)) {
+  if (!(element instanceof type)) {
     throw new Error(`Onboarding page is missing ${selector}`);
   }
   return element;

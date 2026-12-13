@@ -20,20 +20,8 @@ const NOTICES: readonly (SyncNotice & { reason: string })[] = [
   { reason: 'google-auth', id: 'adp-google-auth', messageKey: 'googleAuth', click: null },
 ];
 
-const FAILURES = new Set([
-  'no-position',
-  'needs-sign-in',
-  'session-dead',
-  'no-schedule',
-  'position-invalid',
-  'shape-drift',
-  'google-auth',
-  'calendar-missing',
-  'conflict',
-  'google-error',
-  'missing-client',
-  'sync-failed',
-]);
+const NOTICE_BY_REASON = new Map(NOTICES.map(({ reason, ...notice }) => [reason, notice]));
+const NOTICE_BY_ID = new Map(NOTICES.map(({ reason: _reason, ...notice }) => [notice.id, notice]));
 
 export type MessageKey =
   | 'syncCreatedSummary'
@@ -60,6 +48,22 @@ export type MessageKey =
   | 'noLastSync'
   | 'settings';
 
+const FAILURE_MESSAGE_KEY = new Map<string, MessageKey>([
+  ['no-position', 'noPosition'],
+  ['needs-sign-in', 'needsSignIn'],
+  ['session-dead', 'sessionDead'],
+  ['no-schedule', 'noSchedule'],
+  ['position-invalid', 'positionInvalid'],
+  ['shape-drift', 'shapeDrift'],
+  ['adp-error', 'adpError'],
+  ['google-auth', 'googleAuth'],
+  ['calendar-missing', 'calendarMissing'],
+  ['conflict', 'conflict'],
+  ['google-error', 'googleError'],
+  ['missing-client', 'missingClient'],
+  ['sync-failed', 'syncFailed'],
+]);
+
 type Translator = (key: MessageKey, substitution?: string | string[]) => string;
 
 export function showsReportIssue(result: PopupSyncResult): boolean {
@@ -70,19 +74,11 @@ export function noticeForSyncResult(result: { ok: boolean; reason?: string }): S
   if (result.ok || !result.reason) {
     return null;
   }
-  const notice = NOTICES.find((item) => item.reason === result.reason);
-  if (!notice) {
-    return null;
-  }
-  return { id: notice.id, messageKey: notice.messageKey, click: notice.click };
+  return NOTICE_BY_REASON.get(result.reason) ?? null;
 }
 
 export function noticeForClick(notificationId: string): SyncNotice | null {
-  const notice = NOTICES.find((item) => item.id === notificationId);
-  if (!notice) {
-    return null;
-  }
-  return { id: notice.id, messageKey: notice.messageKey, click: notice.click };
+  return NOTICE_BY_ID.get(notificationId) ?? null;
 }
 
 export function isPopupSyncResult(value: unknown): value is PopupSyncResult {
@@ -106,7 +102,7 @@ export function isPopupSyncResult(value: unknown): value is PopupSyncResult {
   if (record.reason === 'adp-error') {
     return typeof record.description === 'string';
   }
-  return FAILURES.has(record.reason);
+  return FAILURE_MESSAGE_KEY.has(record.reason);
 }
 
 export function lastSuccessText(
@@ -134,34 +130,8 @@ export function syncStatusText(result: PopupSyncResult, translate: Translator): 
     const counts = [String(result.created), String(result.updated), String(result.restored), String(result.deleted)];
     return translate(result.createdCalendar ? 'syncCreatedSummary' : 'syncSummary', counts);
   }
-  switch (result.reason) {
-    case 'no-position':
-      return translate('noPosition');
-    case 'needs-sign-in':
-      return translate('needsSignIn');
-    case 'session-dead':
-      return translate('sessionDead');
-    case 'no-schedule':
-      return translate('noSchedule');
-    case 'position-invalid':
-      return translate('positionInvalid');
-    case 'shape-drift':
-      return translate('shapeDrift');
-    case 'adp-error':
-      return result.description ? translate('adpError', result.description) : translate('adpErrorNoDetail');
-    case 'google-auth':
-      return translate('googleAuth');
-    case 'calendar-missing':
-      return translate('calendarMissing');
-    case 'conflict':
-      return translate('conflict');
-    case 'google-error':
-      return translate('googleError');
-    case 'missing-client':
-      return translate('missingClient');
-    case 'sync-failed':
-      return translate('syncFailed');
-    default:
-      return translate('syncFailed');
+  if (result.reason === 'adp-error') {
+    return result.description ? translate('adpError', result.description) : translate('adpErrorNoDetail');
   }
+  return translate(FAILURE_MESSAGE_KEY.get(result.reason) ?? 'syncFailed');
 }

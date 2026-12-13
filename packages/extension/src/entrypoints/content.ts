@@ -12,9 +12,25 @@ export default defineContentScript({
   main() {
     void browser.runtime.sendMessage({ type: PAGE_LOAD_MESSAGE }).catch(() => undefined);
     const state = createStoredState(extensionStorage());
+    let lastSrcs: string | null = null;
     const scan = () => {
       const srcs = [...document.querySelectorAll('iframe')].map((frame) => frame.src);
+      const joinedSrcs = srcs.join('\u001f');
+      if (joinedSrcs === lastSrcs) {
+        return;
+      }
+      lastSrcs = joinedSrcs;
       void capturePosition(srcs, state);
+    };
+    let scanTimer: number | undefined;
+    const scheduleScan = () => {
+      if (scanTimer !== undefined) {
+        return;
+      }
+      scanTimer = window.setTimeout(() => {
+        scanTimer = undefined;
+        scan();
+      }, 200);
     };
     scan();
     const seenRequests = new Set<string>();
@@ -35,7 +51,7 @@ export default defineContentScript({
     if (!root) {
       return;
     }
-    new MutationObserver(scan).observe(root, {
+    new MutationObserver(scheduleScan).observe(root, {
       childList: true,
       subtree: true,
       attributes: true,

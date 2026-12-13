@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ShiftCalendar, ShiftCalendarEvent, StateStore, SyncDiagnostics } from '@adp-calendar/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { extensionCommand, ONBOARDING_PAGE, onboardingStep } from '../src/onboarding.ts';
 import { runExtensionSync } from '../src/run-sync.ts';
 import {
@@ -117,12 +117,14 @@ describe('onboarding steps', () => {
 
   it('reads each step from stored Position, Google token, and Sync success', async () => {
     const storage = memoryStorage();
+    const get = vi.spyOn(storage, 'get');
     expect(await readOnboardingProgress(storage, 'America/Vancouver')).toMatchObject({
       positionCaptured: false,
       googleConnected: false,
       firstSyncDone: false,
       syncTimeZone: 'America/Vancouver',
     });
+    expect(get).toHaveBeenCalledTimes(1);
 
     storage.items[POSITION_KEY] = 'POS-0001';
     storage.items[GOOGLE_ACCESS_TOKEN_KEY] = 'ya29.token';
@@ -130,11 +132,13 @@ describe('onboarding steps', () => {
     storage.items[LAST_SUCCESS_AT_KEY] = now;
     storage.items[LAST_SUCCESS_SUMMARY_KEY] = { created: 1, updated: 0, restored: 0, deleted: 0 };
 
+    get.mockClear();
     expect(await readOnboardingProgress(storage, 'America/Vancouver')).toMatchObject({
       positionCaptured: true,
       googleConnected: true,
       firstSyncDone: true,
     });
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it('keeps Connect Google separate from a forced Sync now', () => {
@@ -353,8 +357,10 @@ describe('Google sign out', () => {
       [SHIFT_CALENDAR_ID_KEY]: 'old-calendar', [LAST_SUCCESS_AT_KEY]: now,
       [LAST_SUCCESS_SUMMARY_KEY]: { created: 1, updated: 0, restored: 0, deleted: 0 } });
     await createTokenStore(storage).save({ accessToken: 'token', expiresAt: 1, email: 'old@example.test' });
+    const set = vi.spyOn(storage, 'set');
     const revoked: string[] = [];
     await signOutGoogle(storage, async (token) => { revoked.push(token); });
+    expect(set).toHaveBeenCalledTimes(1);
     expect(revoked).toEqual(['token']);
     expect(await createTokenStore(storage).load()).toBeNull();
     expect(storage.items[SHIFT_CALENDAR_ID_KEY]).toBeNull();
