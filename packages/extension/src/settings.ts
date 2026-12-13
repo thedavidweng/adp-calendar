@@ -1,4 +1,7 @@
 import {
+  GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
+  GOOGLE_ACCESS_TOKEN_KEY,
+  GOOGLE_EMAIL_KEY,
   LAST_SUCCESS_AT_KEY,
   LAST_SUCCESS_SUMMARY_KEY,
   POSITION_KEY,
@@ -20,13 +23,22 @@ export interface OnboardingProgress {
   syncTimeZone: string;
 }
 
+const ianaTimeZoneCache = new Map<string, boolean>();
+
 export function isIanaTimeZone(value: string): boolean {
+  const cached = ianaTimeZoneCache.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let valid: boolean;
   try {
     Intl.DateTimeFormat(undefined, { timeZone: value });
-    return true;
+    valid = true;
   } catch {
-    return false;
+    valid = false;
   }
+  ianaTimeZoneCache.set(value, valid);
+  return valid;
 }
 
 export function effectiveTimeZone(stored: unknown, browserZone: string): string {
@@ -60,14 +72,20 @@ export async function readOnboardingProgress(storage: KeyValueStorage, browserZo
     TIME_ZONE_KEY,
     LAST_SUCCESS_AT_KEY,
     LAST_SUCCESS_SUMMARY_KEY,
+    GOOGLE_ACCESS_TOKEN_KEY,
+    GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
+    GOOGLE_EMAIL_KEY,
   ]);
   const positionId = items[POSITION_KEY];
   const override = items[TIME_ZONE_KEY];
-  const token = await createTokenStore(storage).load();
+  const accessToken = items[GOOGLE_ACCESS_TOKEN_KEY];
+  const expiresAt = items[GOOGLE_ACCESS_TOKEN_EXPIRES_KEY];
+  const email = items[GOOGLE_EMAIL_KEY];
+  const connected = typeof accessToken === 'string' && accessToken.length > 0 && typeof expiresAt === 'number';
   return {
     positionCaptured: typeof positionId === 'string' && positionId.length > 0,
-    googleConnected: token !== null,
-    googleEmail: token?.email ?? '',
+    googleConnected: connected,
+    googleEmail: connected && typeof email === 'string' ? email : '',
     firstSyncDone: parseLastSuccess(items[LAST_SUCCESS_AT_KEY], items[LAST_SUCCESS_SUMMARY_KEY]) !== null,
     syncTimeZone: effectiveTimeZone(override, browserZone),
   };
@@ -130,8 +148,10 @@ export async function signOutGoogle(storage: KeyValueStorage, revoke: (token: st
   if (token) {
     try { await revoke(token.accessToken); } catch { revoked = false; }
   }
-  await createTokenStore(storage).clear();
   await storage.set({
+    [GOOGLE_ACCESS_TOKEN_KEY]: null,
+    [GOOGLE_ACCESS_TOKEN_EXPIRES_KEY]: null,
+    [GOOGLE_EMAIL_KEY]: null,
     [GOOGLE_SIGNED_OUT_KEY]: true,
     [SHIFT_CALENDAR_ID_KEY]: null,
     [LAST_SUCCESS_AT_KEY]: null,

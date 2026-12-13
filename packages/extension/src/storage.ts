@@ -18,19 +18,31 @@ export interface KeyValueStorage {
   set(items: Record<string, unknown>): Promise<void>;
 }
 
-export function createStoredState(storage: KeyValueStorage): StateStore {
+function createKeySlot<T>(storage: KeyValueStorage, key: string, parse: (value: unknown) => T | null) {
   return {
-    async getPositionId() {
-      const items = await storage.get([POSITION_KEY]);
-      const value = items[POSITION_KEY];
-      return typeof value === 'string' && value.length > 0 ? value : null;
+    async get() {
+      const items = await storage.get([key]);
+      return parse(items[key]);
     },
-    async setPositionId(positionId) {
-      await storage.set({ [POSITION_KEY]: positionId });
+    async set(value: T) {
+      await storage.set({ [key]: value });
     },
-    async clearPositionId() {
-      await storage.set({ [POSITION_KEY]: null });
+    async clear() {
+      await storage.set({ [key]: null });
     },
+  };
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+export function createStoredState(storage: KeyValueStorage): StateStore {
+  const position = createKeySlot(storage, POSITION_KEY, nonEmptyString);
+  return {
+    getPositionId: position.get,
+    setPositionId: position.set,
+    clearPositionId: position.clear,
   };
 }
 
@@ -75,14 +87,12 @@ function isSummary(value: unknown): value is SyncSummary {
 }
 
 export function createSyncDiagnostics(storage: KeyValueStorage): SyncDiagnostics {
+  const signInNotified = createKeySlot(storage, SIGN_IN_NOTIFIED_KEY, (value) => value === true);
   return {
     async getSignInNotified() {
-      const items = await storage.get([SIGN_IN_NOTIFIED_KEY]);
-      return items[SIGN_IN_NOTIFIED_KEY] === true;
+      return (await signInNotified.get()) === true;
     },
-    async setSignInNotified(notified) {
-      await storage.set({ [SIGN_IN_NOTIFIED_KEY]: notified });
-    },
+    setSignInNotified: signInNotified.set,
     async getAttempts() {
       const items = await storage.get([SYNC_ATTEMPTS_KEY]);
       return parseAttempts(items[SYNC_ATTEMPTS_KEY]);
@@ -98,19 +108,9 @@ export function createReauthTabs(storage: KeyValueStorage): {
   set(tabId: number): Promise<void>;
   clear(): Promise<void>;
 } {
-  return {
-    async get() {
-      const items = await storage.get([REAUTH_TAB_ID_KEY]);
-      const value = items[REAUTH_TAB_ID_KEY];
-      return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
-    },
-    async set(tabId) {
-      await storage.set({ [REAUTH_TAB_ID_KEY]: tabId });
-    },
-    async clear() {
-      await storage.set({ [REAUTH_TAB_ID_KEY]: null });
-    },
-  };
+  return createKeySlot(storage, REAUTH_TAB_ID_KEY, (value) =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null,
+  );
 }
 
 function parseAttempts(value: unknown): SyncAttempt[] {
@@ -176,16 +176,10 @@ export function createTokenStore(storage: KeyValueStorage): TokenStore {
 }
 
 export function createCalendarIdStore(storage: KeyValueStorage): CalendarIdStore {
+  const calendarId = createKeySlot(storage, SHIFT_CALENDAR_ID_KEY, nonEmptyString);
   return {
-    async load() {
-      const value = (await storage.get([SHIFT_CALENDAR_ID_KEY]))[SHIFT_CALENDAR_ID_KEY];
-      return typeof value === 'string' && value.length > 0 ? value : null;
-    },
-    async save(calendarId) {
-      await storage.set({ [SHIFT_CALENDAR_ID_KEY]: calendarId });
-    },
-    async clear() {
-      await storage.set({ [SHIFT_CALENDAR_ID_KEY]: null });
-    },
+    load: calendarId.get,
+    save: calendarId.set,
+    clear: calendarId.clear,
   };
 }
