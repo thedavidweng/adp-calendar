@@ -27,7 +27,7 @@ run = '''
 for f in CLAUDE.md GEMINI.md .cursorrules .windsurfrules .clinerules CONTEXT.md; do
   if [ -e "$f" ]; then echo "forbidden agent/legacy file: $f (use AGENTS.md / GLOSSARY.md)"; exit 1; fi
 done
-files=$(find packages -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \) ! -name '*.test.*' ! -name '*.spec.*' 2>/dev/null || true)
+files=$(find packages -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \) ! -path '*/.wxt/*' ! -path '*/dist/*' ! -path '*/.output/*' ! -name '*.test.*' ! -name '*.spec.*' 2>/dev/null || true)
 if [ -n "$files" ]; then
   total=$(printf '%s\n' "$files" | xargs cat | grep -cv '^[[:space:]]*$' || true)
   comments=$(printf '%s\n' "$files" | xargs cat | grep -cE '^[[:space:]]*(//|/\*|\*)' || true)

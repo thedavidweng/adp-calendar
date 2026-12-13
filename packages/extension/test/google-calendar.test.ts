@@ -293,6 +293,51 @@ describe('Google Shift Calendar', () => {
     expect(calls[4]?.method).toBe('DELETE');
   });
 
+  it('reads every events page while keeping the same time window parameters', async () => {
+    const { fetchImpl, calls } = mockFetch([
+      { path: '/calendar/v3/calendars/cal-1/events', status: 200, body: {
+        items: [{ id: 'page-1-event', status: 'cancelled' }], nextPageToken: 'two',
+      } },
+      { path: '/calendar/v3/calendars/cal-1/events', status: 200, body: {
+        items: [{ id: 'page-2-event', status: 'cancelled' }], nextPageToken: 'three',
+      } },
+      { path: '/calendar/v3/calendars/cal-1/events', status: 200, body: {
+        items: [{ id: 'page-3-event', status: 'cancelled' }],
+      } },
+    ]);
+    const calendar = createGoogleShiftCalendar(fetchImpl, 'ya29.token', memoryIds());
+
+    await expect(
+      calendar.list('cal-1', { startDate: '2026-10-03', endDate: '2027-01-01', timeZone }),
+    ).resolves.toEqual([
+      { id: 'page-1-event', status: 'cancelled' },
+      { id: 'page-2-event', status: 'cancelled' },
+      { id: 'page-3-event', status: 'cancelled' },
+    ]);
+
+    const urls = calls.map((call) => new URL(call.url));
+    expect(urls.map((url) => url.searchParams.get('pageToken'))).toEqual([null, 'two', 'three']);
+    expect(new Set(urls.map((url) => url.searchParams.get('timeMin'))).size).toBe(1);
+    expect(new Set(urls.map((url) => url.searchParams.get('timeMax'))).size).toBe(1);
+  });
+
+  it.each([
+    ['2026-03-07', '2026-03-09', '2026-03-07T00:00:00-08:00', '2026-03-10T00:00:00-07:00'],
+    ['2026-10-31', '2026-11-02', '2026-10-31T00:00:00-07:00', '2026-11-03T00:00:00-08:00'],
+  ])('uses the correct UTC offset across a DST transition (%s)', async (startDate, endDate, timeMin, timeMax) => {
+    const { fetchImpl, calls } = mockFetch([
+      { path: '/calendar/v3/calendars/cal-1/events', status: 200, body: { items: [] } },
+    ]);
+    const calendar = createGoogleShiftCalendar(fetchImpl, 'ya29.token', memoryIds());
+
+    await calendar.list('cal-1', { startDate, endDate, timeZone });
+
+    const url = new URL(calls[0]?.url ?? '');
+    expect(url.searchParams.get('timeMin')).toBe(timeMin);
+    expect(url.searchParams.get('timeMax')).toBe(timeMax);
+    expect(wallClock(new Date(timeMin), timeZone)).toBe(`${startDate}T00:00:00`);
+  });
+
   it('sends an all-day Holiday as a transparent date event', async () => {
     const { fetchImpl, calls } = mockFetch([
       { path: '/calendar/v3/calendars/cal-1/events', status: 200, body: { id: 'adph20261012' } },
