@@ -55,13 +55,16 @@ export async function runBounded<T>(
   worker: (item: T) => Promise<void>,
 ): Promise<void> {
   let next = 0;
+  let failed = false;
   const lanes = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const index = next;
       next += 1;
-      const item = items[index];
-      if (item !== undefined || index < items.length) {
-        await worker(item as T);
+      try {
+        await worker(items[index] as T);
+      } catch (error) {
+        failed = true;
+        throw error;
       }
     }
   });
