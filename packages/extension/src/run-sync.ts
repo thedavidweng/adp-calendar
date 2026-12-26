@@ -1,4 +1,4 @@
-import type { AdpSource, ShiftCalendar, StateStore, SyncDiagnostics, SyncHistory, SyncResult } from '@adp-calendar/core';
+import type { AdpSource, LastSuccess, ShiftCalendar, StateStore, SyncDiagnostics, SyncHistory, SyncResult } from '@adp-calendar/core';
 import { syncIsDue, syncSchedule } from '@adp-calendar/core/sync';
 import { authorizeGoogle, type TokenStore } from './google-auth.ts';
 
@@ -20,8 +20,9 @@ export async function runExtensionSync(deps: {
 }): Promise<SyncResult | { ok: false; reason: 'missing-client' }> {
   if (deps.signedOut) return { ok: false, reason: 'google-auth' };
   const now = deps.now();
+  let last: LastSuccess | null = null;
   if (!deps.forced) {
-    const last = await deps.history.getLastSuccess();
+    last = await deps.history.getLastSuccess();
     if (!syncIsDue(last?.at ?? null, now)) {
       return { ok: true, skipped: 'not-due' };
     }
@@ -38,13 +39,19 @@ export async function runExtensionSync(deps: {
   if (!auth.ok) {
     return auth;
   }
+  const history: SyncHistory = deps.forced
+    ? deps.history
+    : {
+        getLastSuccess: async () => last,
+        setLastSuccess: (record) => deps.history.setLastSuccess(record),
+      };
   const result = await syncSchedule({
     adp: deps.adp,
     clock: { now: () => now },
     state: deps.state,
     timeZone: deps.timeZone,
     calendar: deps.openCalendar(auth.accessToken),
-    history: deps.history,
+    history,
     diagnostics: deps.diagnostics,
     forced: deps.forced,
   });

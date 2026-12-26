@@ -175,6 +175,72 @@ describe('Sync triggers', () => {
     expect(history.reads).toBe(1);
   });
 
+  it('reads the last success once when a non-forced Sync is due', async () => {
+    const history = historyFrom(null);
+    const diagnostics: SyncDiagnostics = {
+      async getSignInNotified() {
+        return false;
+      },
+      async setSignInNotified() {},
+      async getAttempts() {
+        return [];
+      },
+      async setAttempts() {},
+    };
+    const state: StateStore = {
+      async getPositionId() {
+        return null;
+      },
+      async setPositionId() {},
+      async clearPositionId() {},
+    };
+    const result = await runExtensionSync({
+      clientId: 'client.apps.googleusercontent.com',
+      redirectUri: 'https://abcdefghijklmnop.chromiumapp.org/',
+      now: () => new Date(now),
+      readEmail: async () => 'employee@example.test',
+      tokens: {
+        async load() {
+          return { accessToken: 'token', expiresAt: Date.parse(now) + 3_600_000 };
+        },
+        async save() {},
+        async clear() {},
+      },
+      launch: async () => {
+        throw new Error('stored token should be used');
+      },
+      state,
+      history,
+      diagnostics,
+      adp: {
+        async fetchMonthlyView() {
+          throw new Error('ADP should not be fetched without a Position');
+        },
+      },
+      timeZone: 'America/Vancouver',
+      openCalendar() {
+        return {
+          async findByName() {
+            return null;
+          },
+          async create() {
+            throw new Error('calendar should not be created');
+          },
+          async list() {
+            return [];
+          },
+          async insert() {},
+          async update() {},
+          async delete() {},
+        };
+      },
+      forced: false,
+    });
+
+    expect(result).toEqual({ ok: false, reason: 'no-position' });
+    expect(history.reads).toBe(1);
+  });
+
   it('starts Google sign-in for Sync now even when a success is only 3.4 days old', async () => {
     let launches = 0;
     const result = await runExtensionSync({

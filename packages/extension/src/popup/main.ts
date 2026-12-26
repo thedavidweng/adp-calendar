@@ -1,6 +1,5 @@
-import { createPageAdpSource } from '@adp-calendar/core/adp-source';
 import { browser } from 'wxt/browser';
-import { extensionStorage } from '../browser/extension-storage.ts';
+import { createPageAdpSource, extensionStorage } from '../browser/extension-storage.ts';
 import { exportShowsReportIssue, exportStatusText, runExtensionExport, type ExportMessageKey } from '../export-ics.ts';
 import { timeZoneForSync } from '../settings.ts';
 import { createStoredState, createSyncHistory } from '../storage.ts';
@@ -76,10 +75,7 @@ exportButton.addEventListener('click', () => {
   exportButton.textContent = translate('exporting');
   const storage = extensionStorage();
   void runExtensionExport({
-    adp: createPageAdpSource(async (url) => {
-      const response = await fetch(url, { credentials: 'include' });
-      return { redirected: response.redirected, url: response.url, text: await response.text() };
-    }),
+    adp: createPageAdpSource(),
     state: createStoredState(storage),
     now: () => new Date(),
     timeZone: () => timeZoneForSync(storage, Intl.DateTimeFormat().resolvedOptions().timeZone),

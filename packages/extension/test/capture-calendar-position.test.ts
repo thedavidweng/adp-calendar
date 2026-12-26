@@ -1,6 +1,6 @@
 import type { StateStore } from '@adp-calendar/core';
 import { describe, expect, it } from 'vitest';
-import { calendarPositionRequest, captureCalendarPosition } from '../src/capture-calendar-position.ts';
+import { calendarPositionRequest, captureCalendarPosition } from '@adp-calendar/core/calendar-position';
 
 const request = 'https://workforcenow.adp.com/mascsr/timeoffrequest/ess/metaservices/emppositions/getemployeepositions/?pfid=PF-SELECTED&requestoid=R-1&preventcache=1';
 

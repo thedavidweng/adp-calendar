@@ -1,6 +1,5 @@
-import type { ExportResult, StateStore } from '@adp-calendar/core';
+import { readPositionId, type ExportResult, type StateStore } from '@adp-calendar/core';
 import { adpErrorMessage, exportedMessage, t } from './i18n.ts';
-import { readPositionId } from './position.ts';
 
 export type MessageTone = 'info' | 'success' | 'error';
 
@@ -67,14 +66,14 @@ export function startUserscript(deps: {
     if (busy) {
       return;
     }
-    if (rejectedPositionId || !(await deps.state.getPositionId())) {
+    const attemptedPositionId = await deps.state.getPositionId();
+    if (rejectedPositionId || !attemptedPositionId) {
       show({ text: t(rejectedPositionId ? 'openCalendarAgain' : 'openCalendar'), tone: 'info' });
       return;
     }
     busy = true;
     show(null);
     try {
-      const attemptedPositionId = await deps.state.getPositionId();
       const result = await deps.runExport();
       busy = false;
       if (result.ok) {
@@ -123,14 +122,20 @@ export function startUserscript(deps: {
         sawScheduleLeave = true;
       } else if (sawScheduleLeave || found !== rejectedPositionId) {
         changed = accept();
-        await deps.state.setPositionId(found);
+        await savePosition(found);
       }
     } else if (found) {
       changed = accept();
-      await deps.state.setPositionId(found);
+      await savePosition(found);
     }
     if (!panel || changed) {
       render();
+    }
+  }
+
+  async function savePosition(positionId: string): Promise<void> {
+    if ((await deps.state.getPositionId()) !== positionId) {
+      await deps.state.setPositionId(positionId);
     }
   }
 

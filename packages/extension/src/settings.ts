@@ -37,6 +37,12 @@ export function isIanaTimeZone(value: string): boolean {
   } catch {
     valid = false;
   }
+  if (ianaTimeZoneCache.size >= 128) {
+    const oldest = ianaTimeZoneCache.keys().next().value;
+    if (oldest !== undefined) {
+      ianaTimeZoneCache.delete(oldest);
+    }
+  }
   ianaTimeZoneCache.set(value, valid);
   return valid;
 }
@@ -108,21 +114,27 @@ export async function maybeOpenInstallPage(
   return true;
 }
 
+async function revokeToken(
+  token: string | null,
+  revoke: (accessToken: string) => Promise<void>,
+): Promise<'revoked' | 'cleared' | 'forgotten'> {
+  if (!token) {
+    return 'cleared';
+  }
+  try {
+    await revoke(token);
+    return 'revoked';
+  } catch {
+    return 'forgotten';
+  }
+}
+
 export async function disconnectExtension(deps: {
   loadToken(): Promise<string | null>;
   revoke(accessToken: string): Promise<void>;
   clearAll(): Promise<void>;
 }): Promise<'revoked' | 'cleared' | 'forgotten'> {
-  const token = await deps.loadToken();
-  let outcome: 'revoked' | 'cleared' | 'forgotten' = token ? 'forgotten' : 'cleared';
-  if (token) {
-    try {
-      await deps.revoke(token);
-      outcome = 'revoked';
-    } catch {
-      outcome = 'forgotten';
-    }
-  }
+  const outcome = await revokeToken(await deps.loadToken(), deps.revoke);
   await deps.clearAll();
   return outcome;
 }
@@ -144,10 +156,7 @@ export async function revokeGoogleAccessToken(
 /** Signing out keeps ADP and time-zone settings, but never reuses another account's calendar. */
 export async function signOutGoogle(storage: KeyValueStorage, revoke: (token: string) => Promise<void>): Promise<boolean> {
   const token = await createTokenStore(storage).load();
-  let revoked = true;
-  if (token) {
-    try { await revoke(token.accessToken); } catch { revoked = false; }
-  }
+  const outcome = await revokeToken(token?.accessToken ?? null, revoke);
   await storage.set({
     [GOOGLE_ACCESS_TOKEN_KEY]: null,
     [GOOGLE_ACCESS_TOKEN_EXPIRES_KEY]: null,
@@ -157,5 +166,5 @@ export async function signOutGoogle(storage: KeyValueStorage, revoke: (token: st
     [LAST_SUCCESS_AT_KEY]: null,
     [LAST_SUCCESS_SUMMARY_KEY]: null,
   });
-  return revoked;
+  return outcome !== 'forgotten';
 }

@@ -1,16 +1,26 @@
-import { createPageAdpSource } from '@adp-calendar/core/adp-source';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { extensionStorage } from '../browser/extension-storage.ts';
+import { createPageAdpSource, extensionStorage } from '../browser/extension-storage.ts';
 import { authorizeGoogle, readGoogleEmail } from '../google-auth.ts';
 import { createGoogleShiftCalendar } from '../google-calendar.ts';
 import { extensionCommand, ONBOARDING_PAGE } from '../onboarding.ts';
 import { ADP_MY_SCHEDULE_URL, openSignInFromNotification, reauthSyncRequest } from '../reauth.ts';
 import { runExtensionSync } from '../run-sync.ts';
-import { GOOGLE_SIGNED_OUT_KEY, maybeOpenInstallPage, revokeGoogleAccessToken, signOutGoogle, timeZoneForSync } from '../settings.ts';
 import {
+  GOOGLE_SIGNED_OUT_KEY,
+  TIME_ZONE_KEY,
+  effectiveTimeZone,
+  maybeOpenInstallPage,
+  revokeGoogleAccessToken,
+  signOutGoogle,
+} from '../settings.ts';
+import {
+  GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
+  GOOGLE_ACCESS_TOKEN_KEY,
+  GOOGLE_EMAIL_KEY,
   LAST_SUCCESS_AT_KEY,
   LAST_SUCCESS_SUMMARY_KEY,
+  SHIFT_CALENDAR_ID_KEY,
   createCalendarIdStore,
   createReauthTabs,
   createStoredState,
@@ -141,28 +151,36 @@ async function notifyOutcome(result: { ok: boolean; reason?: string }): Promise<
 
 async function connectGoogle() {
   const storage = extensionStorage();
-  const previous = await createTokenStore(storage).load();
+  const initial = await storage.get([GOOGLE_ACCESS_TOKEN_KEY, GOOGLE_ACCESS_TOKEN_EXPIRES_KEY, GOOGLE_EMAIL_KEY]);
+  const tokens = createTokenStore(storage, initial);
+  const previous = await tokens.load();
   const result = await authorizeGoogle({
-    ...googleSession(storage),
+    ...googleSession(storage, tokens),
     now: Date.now(),
     interactive: true,
   });
   if (result.ok) {
-    const connected = await createTokenStore(storage).load();
-    if (previous && previous.email !== connected?.email) {
-      await createCalendarIdStore(storage).clear();
-      await storage.set({ [LAST_SUCCESS_AT_KEY]: null, [LAST_SUCCESS_SUMMARY_KEY]: null });
-    }
-    await storage.set({ [GOOGLE_SIGNED_OUT_KEY]: false });
+    const connected = await tokens.load();
+    const resetCalendar = previous !== null && previous.email !== connected?.email;
+    await storage.set({
+      ...(resetCalendar
+        ? {
+            [SHIFT_CALENDAR_ID_KEY]: null,
+            [LAST_SUCCESS_AT_KEY]: null,
+            [LAST_SUCCESS_SUMMARY_KEY]: null,
+          }
+        : {}),
+      [GOOGLE_SIGNED_OUT_KEY]: false,
+    });
   }
   return result;
 }
 
-function googleSession(storage: ReturnType<typeof extensionStorage>) {
+function googleSession(storage: ReturnType<typeof extensionStorage>, tokens = createTokenStore(storage)) {
   return {
     clientId: googleClientId(),
     redirectUri: browser.identity.getRedirectURL(),
-    tokens: createTokenStore(storage),
+    tokens,
     readEmail: (token: string) => readGoogleEmail(fetch, token),
     launch: (url: string, interactive: boolean) => browser.identity.launchWebAuthFlow({ url, interactive }),
   };
@@ -170,19 +188,23 @@ function googleSession(storage: ReturnType<typeof extensionStorage>) {
 
 async function syncDeps(forced: boolean) {
   const storage = extensionStorage();
+  const items = await storage.get([
+    GOOGLE_SIGNED_OUT_KEY,
+    TIME_ZONE_KEY,
+    GOOGLE_ACCESS_TOKEN_KEY,
+    GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
+    GOOGLE_EMAIL_KEY,
+  ]);
   return {
     forced,
-    signedOut: (await storage.get([GOOGLE_SIGNED_OUT_KEY]))[GOOGLE_SIGNED_OUT_KEY] === true,
-    ...googleSession(storage),
+    signedOut: items[GOOGLE_SIGNED_OUT_KEY] === true,
+    ...googleSession(storage, createTokenStore(storage, items)),
     now: () => new Date(),
     state: createStoredState(storage),
     history: createSyncHistory(storage),
     diagnostics: createSyncDiagnostics(storage),
-    adp: createPageAdpSource(async (url) => {
-      const response = await fetch(url, { credentials: 'include' });
-      return { redirected: response.redirected, url: response.url, text: await response.text() };
-    }),
-    timeZone: await timeZoneForSync(storage, Intl.DateTimeFormat().resolvedOptions().timeZone),
+    adp: createPageAdpSource(),
+    timeZone: effectiveTimeZone(items[TIME_ZONE_KEY], Intl.DateTimeFormat().resolvedOptions().timeZone),
     openCalendar: (accessToken: string) =>
       createGoogleShiftCalendar(fetch, accessToken, createCalendarIdStore(storage)),
   };

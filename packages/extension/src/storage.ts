@@ -1,5 +1,5 @@
 import type { LastSuccess, StateStore, SyncAttempt, SyncDiagnostics, SyncHistory, SyncSummary } from '@adp-calendar/core';
-import type { TokenStore } from './google-auth.ts';
+import type { StoredGoogleToken, TokenStore } from './google-auth.ts';
 import type { CalendarIdStore } from './google-calendar.ts';
 
 export const POSITION_KEY = 'positionId';
@@ -81,8 +81,15 @@ function isSummary(value: unknown): value is SyncSummary {
     return false;
   }
   const record = value as Record<string, unknown>;
-  return (['created', 'updated', 'restored', 'deleted'] as const).every(
-    (key) => typeof record[key] === 'number' && Number.isFinite(record[key]),
+  return (
+    typeof record.created === 'number' &&
+    Number.isFinite(record.created) &&
+    typeof record.updated === 'number' &&
+    Number.isFinite(record.updated) &&
+    typeof record.restored === 'number' &&
+    Number.isFinite(record.restored) &&
+    typeof record.deleted === 'number' &&
+    Number.isFinite(record.deleted)
   );
 }
 
@@ -113,29 +120,35 @@ export function createReauthTabs(storage: KeyValueStorage): {
   );
 }
 
+const VALID_ISO_TIMESTAMP = /^\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|02-(?:0[1-9]|1\d|2\d))T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
+
+function parseableDateTime(value: string): boolean {
+  return VALID_ISO_TIMESTAMP.test(value) || !Number.isNaN(Date.parse(value));
+}
+
 function parseAttempts(value: unknown): SyncAttempt[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  return value.flatMap((item) => {
+  const attempts: SyncAttempt[] = [];
+  for (const item of value) {
     if (typeof item !== 'object' || item === null) {
-      return [];
+      continue;
     }
     const record = item as Record<string, unknown>;
-    if (typeof record.at !== 'string' || Number.isNaN(Date.parse(record.at)) || typeof record.outcome !== 'string') {
-      return [];
+    if (typeof record.at !== 'string' || !parseableDateTime(record.at) || typeof record.outcome !== 'string') {
+      continue;
     }
     if (record.sinceLastSuccessMs !== null && typeof record.sinceLastSuccessMs !== 'number') {
-      return [];
+      continue;
     }
-    return [
-      {
-        at: record.at,
-        sinceLastSuccessMs: record.sinceLastSuccessMs,
-        outcome: record.outcome as SyncAttempt['outcome'],
-      },
-    ];
-  });
+    attempts.push({
+      at: record.at,
+      sinceLastSuccessMs: record.sinceLastSuccessMs,
+      outcome: record.outcome as SyncAttempt['outcome'],
+    });
+  }
+  return attempts;
 }
 
 function copyAttempt(attempt: SyncAttempt): SyncAttempt {
@@ -146,24 +159,44 @@ function copyAttempt(attempt: SyncAttempt): SyncAttempt {
   };
 }
 
-export function createTokenStore(storage: KeyValueStorage): TokenStore {
+function parseStoredToken(items: Record<string, unknown>): StoredGoogleToken | null {
+  const accessToken = items[GOOGLE_ACCESS_TOKEN_KEY];
+  const expiresAt = items[GOOGLE_ACCESS_TOKEN_EXPIRES_KEY];
+  if (typeof accessToken !== 'string' || accessToken.length === 0 || typeof expiresAt !== 'number') {
+    return null;
+  }
+  const email = items[GOOGLE_EMAIL_KEY];
+  return { accessToken, expiresAt, ...(typeof email === 'string' ? { email } : {}) };
+}
+
+function copyToken(token: StoredGoogleToken): StoredGoogleToken {
+  return {
+    accessToken: token.accessToken,
+    expiresAt: token.expiresAt,
+    ...(typeof token.email === 'string' ? { email: token.email } : {}),
+  };
+}
+
+export function createTokenStore(storage: KeyValueStorage, initial?: Record<string, unknown>): TokenStore {
+  const seeded = initial !== undefined;
+  let cached = seeded ? parseStoredToken(initial) : null;
   return {
     async load() {
-      const items = await storage.get([GOOGLE_ACCESS_TOKEN_KEY, GOOGLE_ACCESS_TOKEN_EXPIRES_KEY, GOOGLE_EMAIL_KEY]);
-      const accessToken = items[GOOGLE_ACCESS_TOKEN_KEY];
-      const expiresAt = items[GOOGLE_ACCESS_TOKEN_EXPIRES_KEY];
-      if (typeof accessToken !== 'string' || accessToken.length === 0 || typeof expiresAt !== 'number') {
-        return null;
+      if (seeded) {
+        return cached;
       }
-      const email = items[GOOGLE_EMAIL_KEY];
-      return { accessToken, expiresAt, ...(typeof email === 'string' ? { email } : {}) };
+      return parseStoredToken(await storage.get([GOOGLE_ACCESS_TOKEN_KEY, GOOGLE_ACCESS_TOKEN_EXPIRES_KEY, GOOGLE_EMAIL_KEY]));
     },
     async save(token) {
+      const stored = copyToken(token);
       await storage.set({
         [GOOGLE_ACCESS_TOKEN_KEY]: token.accessToken,
         [GOOGLE_ACCESS_TOKEN_EXPIRES_KEY]: token.expiresAt,
         [GOOGLE_EMAIL_KEY]: token.email ?? null,
       });
+      if (seeded) {
+        cached = stored;
+      }
     },
     async clear() {
       await storage.set({
@@ -171,6 +204,9 @@ export function createTokenStore(storage: KeyValueStorage): TokenStore {
         [GOOGLE_ACCESS_TOKEN_EXPIRES_KEY]: null,
         [GOOGLE_EMAIL_KEY]: null,
       });
+      if (seeded) {
+        cached = null;
+      }
     },
   };
 }
