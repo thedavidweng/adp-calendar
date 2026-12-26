@@ -22,11 +22,9 @@ export function planReconciliation(
 
   for (const event of listed) {
     const want = wanted.get(event.id);
-    if (want) {
-      wanted.delete(event.id);
-    }
     if (event.status === 'cancelled') {
       if (want) {
+        wanted.delete(event.id);
         plan.toRestore.push(want);
       }
       continue;
@@ -38,6 +36,7 @@ export function planReconciliation(
       plan.toDelete.push(event.id);
       continue;
     }
+    wanted.delete(event.id);
     if (!sameEvent(event, want)) {
       plan.toUpdate.push(want);
     }

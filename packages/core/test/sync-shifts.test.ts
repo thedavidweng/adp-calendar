@@ -626,6 +626,36 @@ describe('Shift Calendar reconciliation', () => {
     expect(event(calendar, 'adpsshiftobj-5')?.status).toBe('confirmed');
   });
 
+  it('uses the conflict fallback when ADP moves a listed overnight Shift into today', async () => {
+    const calendar = memoryCalendar();
+    await syncSchedule(syncInput(calendar));
+    const overnight = event(calendar, 'adpsshiftobj-4');
+    if (!overnight) {
+      throw new Error('missing shiftobj-4');
+    }
+    overnight.start = { dateTime: '2026-10-05T22:00:00', timeZone };
+    overnight.end = { dateTime: '2026-10-06T06:00:00', timeZone };
+    const moved = mutate(octoberFixture, ({ shifts }) => {
+      const shift = shifts.find((item) => item.shiftObjectId === 'shiftobj-4');
+      if (!shift) {
+        throw new Error('missing shiftobj-4');
+      }
+      shift.shiftDate = '2026-10-06';
+      shift.shiftEndDate = '2026-10-06';
+    });
+    calendar.writes.length = 0;
+
+    const result = await syncSchedule(syncInput(calendar, moved, '2026-10-06T17:00:00.000Z'));
+
+    expect(result).toMatchObject({ ok: true, created: 0, updated: 0, restored: 1, deleted: 0 });
+    expect(calendar.conflicts).toBe(1);
+    expect(event(calendar, 'adpsshiftobj-4')).toMatchObject({
+      status: 'confirmed',
+      start: { dateTime: '2026-10-06T17:00:00', timeZone },
+      end: { dateTime: '2026-10-06T22:30:00', timeZone },
+    });
+  });
+
   it('does not change the Shift Calendar when ADP does not return a schedule', async () => {
     const calendar = memoryCalendar();
     await syncSchedule(syncInput(calendar));
