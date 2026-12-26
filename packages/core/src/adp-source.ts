@@ -1,6 +1,7 @@
 import type { AdpSource } from './ports.ts';
 
 const MONTHLY_VIEW = 'https://workforcenow.adp.com/mascsr/wfntlm/schedule/v1/monthlyview';
+const SAFE_QUERY_VALUE = /^[A-Za-z0-9*._-]*$/;
 
 export interface PageResponse {
   redirected: boolean;
@@ -14,13 +15,13 @@ export function buildMonthlyViewUrl(
   endDate: string,
   nowMs: number,
 ): string {
-  const url = new URL(MONTHLY_VIEW);
-  url.searchParams.set('positionid', positionId);
-  url.searchParams.set('startdate', startDate);
-  url.searchParams.set('enddate', endDate);
-  url.searchParams.set('pfId', '');
-  url.searchParams.set('preventCache', String(nowMs));
-  return url.toString();
+  return (
+    MONTHLY_VIEW +
+    '?positionid=' + queryValue(positionId) +
+    '&startdate=' + queryValue(startDate) +
+    '&enddate=' + queryValue(endDate) +
+    '&pfId=&preventCache=' + queryValue(String(nowMs))
+  );
 }
 
 export function createPageAdpSource(
@@ -42,7 +43,25 @@ export function createPageAdpSource(
   };
 }
 
+function queryValue(value: string): string {
+  if (SAFE_QUERY_VALUE.test(value)) {
+    return value;
+  }
+  try {
+    return encodeURIComponent(value)
+      .replace(/[!'()~]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+      .replaceAll('%20', '+');
+  } catch {
+    const params = new URLSearchParams();
+    params.set('x', value);
+    return params.toString().slice(2);
+  }
+}
+
 function isWorkforceNow(url: string): boolean {
+  if (url.startsWith('https://workforcenow.adp.com/')) {
+    return true;
+  }
   try {
     return new URL(url).host === 'workforcenow.adp.com';
   } catch {

@@ -11,7 +11,7 @@ export function readPositionId(iframeSrcs: readonly string[]): string | null {
 }
 
 function positionFromSrc(src: string): string | null {
-  if (!src) {
+  if (!src || (!src.includes('TLM_POSID') && !src.includes('href'))) {
     return null;
   }
   let url: URL;

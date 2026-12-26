@@ -8,6 +8,8 @@ import {
   SHIFT_CALENDAR_NAME,
   SYNC_ATTEMPT_CAP,
   ShiftCalendarError,
+  buildMonthlyViewUrl,
+  readPositionId,
   syncSchedule,
   type AdpSource,
   type LastSuccess,
@@ -300,6 +302,36 @@ describe('when a Sync is due', () => {
     expect(result).toEqual({ ok: false, reason: 'needs-sign-in' });
     expect(calendar.calendars).toEqual([]);
     expect(history.saved).toEqual(previous);
+  });
+
+  it('starts success history and diagnostic I/O together', async () => {
+    const calendar = memoryCalendar();
+    const history = memoryHistory();
+    const diagnostics = memoryDiagnostics();
+    const started: string[] = [];
+    const continuations: Array<() => void> = [];
+    const block = <T>(name: string, value: T): Promise<T> => {
+      started.push(name);
+      return new Promise((resolve) => continuations.push(() => resolve(value)));
+    };
+    history.setLastSuccess = () => block('setLastSuccess', undefined);
+    diagnostics.setSignInNotified = (notified) => (notified ? Promise.resolve() : block('setSignInNotified', undefined));
+    diagnostics.getAttempts = () => block('getAttempts', []);
+
+    const pending = syncSchedule({
+      ...syncInput(calendar, octoberFixture, now, history),
+      diagnostics,
+      forced: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const observed = [...started];
+    for (const finish of continuations) {
+      finish();
+    }
+    const result = await pending;
+
+    expect(observed).toEqual(['setLastSuccess', 'setSignInNotified', 'getAttempts']);
+    expect(result).toMatchObject({ ok: true, created: 5 });
   });
 });
 
@@ -655,6 +687,77 @@ describe('bounded-concurrency reconciliation', () => {
     expect(maxInFlight).toBeLessThanOrEqual(6);
   });
 
+  it('runs restore, update, delete, and insert writes in one bounded pool', async () => {
+    const calendar = memoryCalendar();
+    await syncSchedule(syncInput(calendar));
+    const changed = mutate(octoberFixture, ({ shifts, shiftDefinitions }) => {
+      const moved = shifts.find((item) => item.shiftObjectId === 'shiftobj-4');
+      if (!moved) {
+        throw new Error('missing shiftobj-4');
+      }
+      moved.shiftReferenceId = 'shiftref-new';
+      shiftDefinitions.push({ shiftReferenceId: 'shiftref-new', inTime: '09:00:00', outTime: '13:00:00' });
+      const removed = shifts.findIndex((item) => item.shiftObjectId === 'shiftobj-7');
+      shifts.splice(removed, 1);
+      shifts.push({
+        shiftReferenceId: 'shiftref-1',
+        shiftObjectId: 'shiftobj-8',
+        shiftDate: '2026-10-10',
+        shiftEndDate: '2026-10-10',
+        inTimeHour: 170000,
+        shiftWorkedTotalSeconds: 19800,
+        status: 'P',
+      });
+    });
+    const restoring = event(calendar, 'adpsshiftobj-5');
+    if (!restoring) {
+      throw new Error('missing shiftobj-5');
+    }
+    restoring.status = 'cancelled';
+    calendar.writes.length = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
+    const insert = calendar.insert.bind(calendar);
+    calendar.insert = async (calendarId, item) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await delay();
+      try {
+        await insert(calendarId, item);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    const update = calendar.update.bind(calendar);
+    calendar.update = async (calendarId, item) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await delay();
+      try {
+        await update(calendarId, item);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    const remove = calendar.delete.bind(calendar);
+    calendar.delete = async (calendarId, eventId) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await delay();
+      try {
+        await remove(calendarId, eventId);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+
+    const result = await syncSchedule(syncInput(calendar, changed));
+
+    expect(result).toMatchObject({ ok: true, created: 1, updated: 1, restored: 1, deleted: 1 });
+    expect(maxInFlight).toBe(4);
+  });
+
   it('counts concurrent conflict fallbacks as restored', async () => {
     const calendar = memoryCalendar();
     await syncSchedule(syncInput(calendar));
@@ -866,6 +969,29 @@ describe('other Sync outcomes', () => {
     expect(calendar.calendars[0]?.id).not.toBe(previousId);
     expect(calendar.writes.length).toBeGreaterThan(0);
     expect(calendar.writes.every((write) => write.op === 'insert')).toBe(true);
+  });
+});
+
+describe('ADP source and Position fast paths', () => {
+  it('builds monthlyview URLs with form-encoded query values', () => {
+    const expected = new URL('https://workforcenow.adp.com/mascsr/wfntlm/schedule/v1/monthlyview');
+    expected.searchParams.set('positionid', 'POS 01!~');
+    expected.searchParams.set('startdate', '2026-09-27');
+    expected.searchParams.set('enddate', '2027-01-01');
+    expected.searchParams.set('pfId', '');
+    expected.searchParams.set('preventCache', '123');
+
+    expect(buildMonthlyViewUrl('POS 01!~', '2026-09-27', '2027-01-01', 123)).toBe(expected.toString());
+  });
+
+  it('ignores noise iframes and still reads the schedule frame', () => {
+    const noise = Array.from({ length: 10 }, (_, index) => `https://workforcenow.adp.com/theme/noise-${index}.html`);
+    const scheduleFrame = `https://workforcenow.adp.com/theme/legacyAppShell.html?href=${encodeURIComponent(
+      '/TLMWeb/MDFHost?pg=430&now=1&TLM_PFID=PF-0001&TLM_POSID=POS-0001',
+    )}`;
+
+    expect(readPositionId(noise)).toBeNull();
+    expect(readPositionId([...noise, scheduleFrame])).toBe('POS-0001');
   });
 });
 

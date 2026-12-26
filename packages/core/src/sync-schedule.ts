@@ -9,7 +9,7 @@ import type {
 } from './ports.ts';
 import { SHIFT_CALENDAR_DESCRIPTION, SHIFT_CALENDAR_NAME, SYNC_ATTEMPT_CAP, ShiftCalendarError } from './ports.ts';
 import { CONCURRENCY, planReconciliation, runBounded } from './reconcile.ts';
-import { addDays, localToday, scheduleWindow } from './schedule-range.ts';
+import { addDays, scheduleWindow } from './schedule-range.ts';
 import type { HolidayEvent, ShiftEvent } from './shifts.ts';
 import { parseShifts } from './shifts.ts';
 
@@ -37,15 +37,16 @@ export async function syncSchedule(input: SyncInput): Promise<SyncResult> {
     return { ok: true, skipped: 'not-due' };
   }
 
-  const finish = (result: AttemptResult) => recordSyncAttempt(input, now, last, result);
+  const finish = (result: AttemptResult, successRecorded?: Promise<void>) =>
+    recordSyncAttempt(input, now, last, result, successRecorded);
 
   const positionId = positionIdPromise ? await positionIdPromise : await input.state.getPositionId();
   if (!positionId) {
     return finish({ ok: false, reason: 'no-position' });
   }
 
-  const today = localToday(now, input.timeZone);
   const range = scheduleWindow(now, input.timeZone);
+  const today = addDays(range.endDate, -90);
   const fetched = await input.adp.fetchMonthlyView(positionId, range.startDate, range.endDate);
   if (fetched.kind !== 'json') {
     const notified = await input.diagnostics.getSignInNotified();
@@ -64,12 +65,17 @@ export async function syncSchedule(input: SyncInput): Promise<SyncResult> {
     return finish(parsed);
   }
 
-  const desired = [
-    ...parsed.shifts
-      .filter((shift) => shift.start.slice(0, 10) >= today)
-      .map((shift) => toGoogleShift(shift, input.timeZone)),
-    ...parsed.holidays.filter((holiday) => holiday.date >= today).map((holiday) => toGoogleHoliday(holiday)),
-  ];
+  const desired: ShiftCalendarEvent[] = [];
+  for (const shift of parsed.shifts) {
+    if (shift.start >= today) {
+      desired.push(toGoogleShift(shift, input.timeZone));
+    }
+  }
+  for (const holiday of parsed.holidays) {
+    if (holiday.date >= today) {
+      desired.push(toGoogleHoliday(holiday));
+    }
+  }
 
   try {
     const existing = await input.calendar.findByName(SHIFT_CALENDAR_NAME);
@@ -88,13 +94,15 @@ export async function syncSchedule(input: SyncInput): Promise<SyncResult> {
       restored: counts.restored,
       deleted: counts.deleted,
     };
-    await input.history.setLastSuccess({ at: now.toISOString(), summary });
-    return finish({
-      ok: true,
-      calendarId: calendar.id,
-      createdCalendar: existing === null,
-      ...summary,
-    });
+    return finish(
+      {
+        ok: true,
+        calendarId: calendar.id,
+        createdCalendar: existing === null,
+        ...summary,
+      },
+      input.history.setLastSuccess({ at: now.toISOString(), summary }),
+    );
   } catch (error) {
     if (error instanceof ShiftCalendarError) {
       return finish({ ok: false, reason: error.reason });
@@ -108,8 +116,10 @@ async function recordSyncAttempt(
   now: Date,
   last: LastSuccess | null,
   result: AttemptResult,
+  successRecorded?: Promise<void>,
 ): Promise<AttemptResult> {
-  const [, prior] = await Promise.all([
+  const [, , prior] = await Promise.all([
+    successRecorded ?? Promise.resolve(),
     result.ok ? input.diagnostics.setSignInNotified(false) : Promise.resolve(),
     input.diagnostics.getAttempts(),
   ]);
@@ -143,17 +153,38 @@ async function reconcile(
   const counts: SyncSummary = { created: 0, updated: 0, restored: 0, deleted: 0 };
 
   type Write =
-    | { op: 'restore' | 'update'; event: ShiftCalendarEvent }
+    | { op: 'restore' | 'update' | 'insert'; event: ShiftCalendarEvent }
     | { op: 'delete'; id: string };
-  const writes: Write[] = [
-    ...plan.toRestore.map((event): Write => ({ op: 'restore', event })),
-    ...plan.toUpdate.map((event): Write => ({ op: 'update', event })),
-    ...plan.toDelete.map((id): Write => ({ op: 'delete', id })),
-  ];
+  const writes: Write[] = [];
+  for (const event of plan.toRestore) {
+    writes.push({ op: 'restore', event });
+  }
+  for (const event of plan.toUpdate) {
+    writes.push({ op: 'update', event });
+  }
+  for (const id of plan.toDelete) {
+    writes.push({ op: 'delete', id });
+  }
+  for (const event of plan.toInsert) {
+    writes.push({ op: 'insert', event });
+  }
   await runBounded(writes, CONCURRENCY, async (write) => {
     if (write.op === 'delete') {
       await input.calendar.delete(calendarId, write.id);
       counts.deleted += 1;
+      return;
+    }
+    if (write.op === 'insert') {
+      try {
+        await input.calendar.insert(calendarId, write.event);
+        counts.created += 1;
+      } catch (error) {
+        if (!(error instanceof ShiftCalendarError) || error.reason !== 'conflict') {
+          throw error;
+        }
+        await input.calendar.update(calendarId, write.event);
+        counts.restored += 1;
+      }
       return;
     }
     await input.calendar.update(calendarId, write.event);
@@ -161,19 +192,6 @@ async function reconcile(
       counts.restored += 1;
     } else {
       counts.updated += 1;
-    }
-  });
-
-  await runBounded(plan.toInsert, CONCURRENCY, async (event) => {
-    try {
-      await input.calendar.insert(calendarId, event);
-      counts.created += 1;
-    } catch (error) {
-      if (!(error instanceof ShiftCalendarError) || error.reason !== 'conflict') {
-        throw error;
-      }
-      await input.calendar.update(calendarId, event);
-      counts.restored += 1;
     }
   });
 
