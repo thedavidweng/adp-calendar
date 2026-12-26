@@ -1,47 +1,51 @@
-import { addDays } from './schedule-range.ts';
-
-export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-export const HMS_RE = /^(\d{2}):(\d{2}):(\d{2})$/;
+import { addDays, digit2, parseIsoDate, TWO_DIGIT } from './schedule-range.ts';
 
 export function pad2(value: number): string {
-  return String(value).padStart(2, '0');
+  return Number.isInteger(value) && value >= 0 && value <= 99 ? TWO_DIGIT[value]! : String(value).padStart(2, '0');
 }
 
 export function isIsoDate(value: string): boolean {
-  return DATE_RE.test(value);
+  return parseIsoDate(value) >= 0;
+}
+
+function parseHms(value: string): number {
+  if (value.length !== 8 || value.charCodeAt(2) !== 58 || value.charCodeAt(5) !== 58) {
+    return -1;
+  }
+  const hours = digit2(value, 0);
+  const minutes = digit2(value, 3);
+  const seconds = digit2(value, 6);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) {
+    return -1;
+  }
+  return hours * 10000 + minutes * 100 + seconds;
 }
 
 export function isHms(value: string): boolean {
-  const match = HMS_RE.exec(value);
-  if (!match) {
-    return false;
-  }
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const seconds = Number(match[3]);
-  return hours <= 23 && minutes <= 59 && seconds <= 59;
+  return parseHms(value) >= 0;
 }
 
 export function timeFromHour(value: unknown): string | null {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 235959) {
     return null;
   }
-  const digits = String(value).padStart(6, '0');
-  const time = `${digits.slice(0, 2)}:${digits.slice(2, 4)}:${digits.slice(4, 6)}`;
-  return isHms(time) ? time : null;
+  const hours = Math.floor(value / 10000);
+  const minutes = Math.floor(value / 100) % 100;
+  const seconds = value % 100;
+  if (hours > 23 || minutes > 59 || seconds > 59) {
+    return null;
+  }
+  return `${TWO_DIGIT[hours]!}:${TWO_DIGIT[minutes]!}:${TWO_DIGIT[seconds]!}`;
 }
 
 export function addSeconds(date: string, time: string, seconds: number): { date: string; time: string } | null {
-  const match = HMS_RE.exec(time);
-  if (!match || !Number.isFinite(seconds)) {
+  const packed = parseHms(time);
+  if (packed < 0 || !Number.isFinite(seconds)) {
     return null;
   }
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const secs = Number(match[3]);
-  if (hours > 23 || minutes > 59 || secs > 59) {
-    return null;
-  }
+  const hours = Math.floor(packed / 10000);
+  const minutes = Math.floor(packed / 100) % 100;
+  const secs = packed % 100;
   let total = hours * 3600 + minutes * 60 + secs + seconds;
   const dayOffset = Math.floor(total / 86400);
   total -= dayOffset * 86400;

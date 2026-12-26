@@ -31,6 +31,9 @@ interface ShiftDefinition {
   locationDesc: string;
   inTime: string;
   outTime: string;
+  title: string;
+  baseDescription: string | undefined;
+  overnight: boolean;
 }
 
 export function parseShifts(body: unknown): ParseShiftsResult {
@@ -95,16 +98,24 @@ function readDefinition(value: unknown): { id: string; definition: ShiftDefiniti
   if (typeof value.inTime !== 'string' || typeof value.outTime !== 'string' || !isHms(value.inTime) || !isHms(value.outTime)) {
     return null;
   }
+  const templateName = text(value.templateName);
+  const payCodeDesc = text(value.payCodeDesc);
+  const departmentDesc = text(value.departmentDesc);
+  const workedJobDesc = text(value.workedJobDesc);
+  const locationDesc = text(value.locationDesc);
   return {
     id: value.shiftReferenceId,
     definition: {
       inTime: value.inTime,
       outTime: value.outTime,
-      templateName: text(value.templateName),
-      payCodeDesc: text(value.payCodeDesc),
-      departmentDesc: text(value.departmentDesc),
-      workedJobDesc: text(value.workedJobDesc),
-      locationDesc: text(value.locationDesc),
+      templateName,
+      payCodeDesc,
+      departmentDesc,
+      workedJobDesc,
+      locationDesc,
+      title: templateName || payCodeDesc || 'Shift',
+      baseDescription: baseDescription(departmentDesc, workedJobDesc, locationDesc, payCodeDesc),
+      overnight: value.outTime <= value.inTime,
     },
   };
 }
@@ -141,7 +152,7 @@ function readHoliday(value: unknown): { title: string; date: string } | null {
 }
 
 function holidayUid(date: string, used: Set<string>): string {
-  const stamp = date.replaceAll('-', '');
+  const stamp = `${date.slice(0, 4)}${date.slice(5, 7)}${date.slice(8, 10)}`;
   let id = `adph${stamp}`;
   let extra = 2;
   while (used.has(id)) {
@@ -182,7 +193,11 @@ function readShift(value: unknown, definitions: Map<string, ShiftDefinition>): S
     // Wall times are the Shift Definition span. Do not subtract mealDeductSeconds.
     startTime = definition.inTime;
     endTime = definition.outTime;
-    if (compareWall(endDate, endTime, startDate, startTime) <= 0) {
+    if (shiftEndDate === shiftDate) {
+      if (definition.overnight) {
+        endDate = addDays(endDate, 1);
+      }
+    } else if (compareWall(endDate, endTime, startDate, startTime) <= 0) {
       endDate = addDays(endDate, 1);
     }
   } else {
@@ -202,38 +217,36 @@ function readShift(value: unknown, definitions: Map<string, ShiftDefinition>): S
   const description = shiftDescription(definition, value.status);
   return {
     uid: `adps${shiftObjectId}@adp-schedule-export`,
-    title: shiftTitle(definition),
+    title: definition?.title ?? 'Shift',
     ...(description ? { description } : {}),
     start: `${startDate}T${startTime}`,
     end: `${endDate}T${endTime}`,
   };
 }
 
-function shiftTitle(definition: ShiftDefinition | undefined): string {
-  if (definition?.templateName) {
-    return definition.templateName;
+function baseDescription(department: string, job: string, location: string, payCode: string): string | undefined {
+  const lines: string[] = [];
+  if (department) {
+    lines.push(`Department: ${department}`);
   }
-  if (definition?.payCodeDesc) {
-    return definition.payCodeDesc;
+  if (job) {
+    lines.push(`Job: ${job}`);
   }
-  return 'Shift';
+  if (location) {
+    lines.push(`Location: ${location}`);
+  }
+  if (payCode) {
+    lines.push(`Pay code: ${payCode}`);
+  }
+  return lines.length > 0 ? lines.join('\n') : undefined;
 }
 
 function shiftDescription(definition: ShiftDefinition | undefined, status: unknown): string | undefined {
-  const lines: string[] = [];
-  const add = (label: string, value: string | undefined) => {
-    if (value) {
-      lines.push(`${label}: ${value}`);
-    }
-  };
-  add('Department', definition?.departmentDesc);
-  add('Job', definition?.workedJobDesc);
-  add('Location', definition?.locationDesc);
-  add('Pay code', definition?.payCodeDesc);
-  if (typeof status === 'string' && status !== 'P') {
-    lines.push(`Status: ${status}`);
+  if (typeof status !== 'string' || status === 'P') {
+    return definition?.baseDescription;
   }
-  return lines.length > 0 ? lines.join('\n') : undefined;
+  const statusLine = `Status: ${status}`;
+  return definition?.baseDescription ? `${definition.baseDescription}\n${statusLine}` : statusLine;
 }
 
 function text(value: unknown): string {

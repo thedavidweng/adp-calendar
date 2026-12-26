@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { shiftsToIcs } from '../src/ics.ts';
 import { exportSchedule, type AdpSource, type StateStore } from '../src/index.ts';
+import { addDays } from '../src/schedule-range.ts';
 import { parseShifts } from '../src/shifts.ts';
 
 const fixturePath = resolve(
@@ -271,6 +272,12 @@ describe('Export of Shifts', () => {
       start: '2026-09-29T17:00:00',
       end: '2026-10-01T19:00:00',
     });
+    const exported = shiftsToIcs(parsed.shifts, parsed.holidays, timeZone);
+    const negativeEvent = [...exported.matchAll(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g)]
+      .map((match) => match[0])
+      .find((block) => block.includes('UID:adpsshiftobj-1@adp-schedule-export'));
+    expect(negativeEvent).toContain(`DTSTART;TZID=${timeZone}:20260925T133000`);
+    expect(negativeEvent).toContain(`DTEND;TZID=${timeZone}:20260927T153000`);
   });
 
   it('returns identical ICS text across repeated exports in one time zone', () => {
@@ -280,8 +287,61 @@ describe('Export of Shifts', () => {
       return;
     }
     const first = shiftsToIcs(parsed.shifts, parsed.holidays, timeZone);
+    const stamps = [...first.matchAll(/^DTSTAMP:(.+)$/gm)].map((match) => match[1]);
+    expect(new Set(stamps).size).toBe(1);
     for (let index = 0; index < 20; index += 1) {
       expect(shiftsToIcs(parsed.shifts, parsed.holidays, timeZone)).toBe(first);
+    }
+  });
+
+  it('escapes text and folds lines at 75 UTF-8 octets without splitting code points', () => {
+    const title = `slash\\semi;comma,line\nend ${'é'.repeat(25)}🚀${'x'.repeat(100)}`;
+    const ics = shiftsToIcs(
+      [
+        {
+          uid: 'folding@example.com',
+          title,
+          description: 'first\r\nsecond',
+          start: '2026-12-31T23:59:59',
+          end: '2027-01-01T01:00:00',
+        },
+      ],
+      [],
+      timeZone,
+    );
+    expect(ics).toContain(String.raw`slash\\semi\;comma\,line\nend`);
+    expect(ics).toContain(String.raw`DESCRIPTION:first\nsecond`);
+    for (const line of ics.split('\r\n')) {
+      expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+      const last = line.charCodeAt(line.length - 1);
+      expect(last < 0xd800 || last > 0xdbff).toBe(true);
+      if (line.startsWith(' ')) {
+        const first = line.charCodeAt(1);
+        expect(first < 0xdc00 || first > 0xdfff).toBe(true);
+      }
+    }
+    const escapedTitle = title
+      .replaceAll('\\', '\\\\')
+      .replaceAll(';', '\\;')
+      .replaceAll(',', '\\,')
+      .replaceAll('\r\n', '\\n')
+      .replaceAll('\n', '\\n');
+    expect(ics).toContain('\r\n ');
+    expect(ics.replaceAll('\r\n ', '')).toContain(`SUMMARY:${escapedTitle}`);
+  });
+
+  it('uses civil calendar arithmetic across leap and year boundaries', () => {
+    const cases = [
+      ['2024-02-28', 1, '2024-02-29'],
+      ['2024-02-29', 1, '2024-03-01'],
+      ['2023-12-31', 1, '2024-01-01'],
+      ['2024-01-01', -1, '2023-12-31'],
+      ['1900-02-28', 1, '1900-03-01'],
+      ['2000-02-28', 1, '2000-02-29'],
+      ['2026-10-31', 90, '2027-01-29'],
+    ] as const;
+    for (const [date, days, expected] of cases) {
+      expect(addDays(date, days)).toBe(expected);
     }
   });
 
