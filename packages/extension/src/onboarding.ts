@@ -27,15 +27,19 @@ export function onboardingStep(flags: OnboardingFlags): OnboardingStep {
 
 export type ExtensionCommand = { type: 'connect-google' } | { type: 'sign-out-google' } | { type: 'sync'; forced: boolean };
 
-function isConnectGoogle(message: unknown): boolean {
-  return typeof message === 'object' && message !== null && (message as { type?: unknown }).type === CONNECT_GOOGLE_MESSAGE;
+function messageType(message: unknown): unknown {
+  if (typeof message !== 'object' || message === null) {
+    return undefined;
+  }
+  return (message as { type?: unknown }).type;
 }
 
 export function extensionCommand(message: unknown): ExtensionCommand | null {
-  if (isConnectGoogle(message)) {
+  const type = messageType(message);
+  if (type === CONNECT_GOOGLE_MESSAGE) {
     return { type: 'connect-google' };
   }
-  if (typeof message === 'object' && message !== null && (message as { type?: unknown }).type === SIGN_OUT_GOOGLE_MESSAGE) {
+  if (type === SIGN_OUT_GOOGLE_MESSAGE) {
     return { type: 'sign-out-google' };
   }
   const sync = syncRequestFor({ message });

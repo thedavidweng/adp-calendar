@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMonthlyViewUrl, createPageAdpSource } from '../src/adp-source.ts';
+import { buildMonthlyViewUrl, createPageAdpSource } from '@adp-calendar/core';
 import { readPageResponse } from '../src/page-fetch.ts';
 import { createGmState } from '../src/state.ts';
 

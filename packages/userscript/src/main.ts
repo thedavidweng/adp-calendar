@@ -1,11 +1,10 @@
-import { calendarPositionRequest, captureCalendarPosition, exportSchedule } from '@adp-calendar/core';
+import { calendarPositionRequest, captureCalendarPosition, createPageAdpSource, exportSchedule } from '@adp-calendar/core';
 import { GM_getValue, GM_registerMenuCommand, GM_setValue, unsafeWindow } from 'vite-plugin-monkey/dist/client';
-import { createPageAdpSource } from './adp-source.ts';
-import { fetchInPage } from './browser-fetch.ts';
 import { downloadText, iframeSrcs, mountPanel } from './dom.ts';
 import { t } from './i18n.ts';
+import { readPageResponse } from './page-fetch.ts';
 import { startUserscript } from './shell.ts';
-import { createGmState, registerTimeZoneMenu } from './state.ts';
+import { TIME_ZONE_KEY, createGmState, registerTimeZoneMenu } from './state.ts';
 
 const state = createGmState({
   getValue: (key) => GM_getValue(key, null),
@@ -18,6 +17,8 @@ function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+const pageFetch = unsafeWindow.fetch.bind(unsafeWindow);
+
 const ui = startUserscript({
   dom: {
     iframeSrcs: () => iframeSrcs(document),
@@ -27,7 +28,7 @@ const ui = startUserscript({
   state,
   runExport: async () =>
     exportSchedule({
-      adp: createPageAdpSource((url) => fetchInPage(url)),
+      adp: createPageAdpSource((url) => readPageResponse(pageFetch, url)),
       clock: { now: () => new Date() },
       state,
       timeZone: await state.getTimeZone(browserTimeZone()),
@@ -44,13 +45,22 @@ registerTimeZoneMenu({
   registerCommand(caption, onClick) {
     GM_registerMenuCommand(caption, onClick);
   },
-  getStored: () => state.getTimeZone(browserTimeZone()),
+  getStored: () => GM_getValue(TIME_ZONE_KEY, null),
   setStored: (value) => state.setTimeZone(value),
   ask: (message, current) => window.prompt(message, current),
   browserZone: browserTimeZone,
 });
 
-void ui.rescan();
+let lastSrcs: string | null = null;
+const scan = () => {
+  const srcs = iframeSrcs(document).join('\u001f');
+  if (srcs === lastSrcs) {
+    return;
+  }
+  lastSrcs = srcs;
+  void ui.rescan();
+};
+scan();
 
 let rescanQueued = false;
 const observer = new MutationObserver(() => {
@@ -60,7 +70,7 @@ const observer = new MutationObserver(() => {
   rescanQueued = true;
   window.setTimeout(() => {
     rescanQueued = false;
-    void ui.rescan();
+    scan();
   }, 200);
 });
 const root = document.documentElement;
@@ -74,7 +84,6 @@ if (root) {
 }
 
 // The current ADP Calendar has no schedule iframe. Its own Position lookup names the selected Position.
-const pageFetch = unsafeWindow.fetch.bind(unsafeWindow);
 const seenRequests = new Set<string>();
 let capture = Promise.resolve();
 new PerformanceObserver((list) => {

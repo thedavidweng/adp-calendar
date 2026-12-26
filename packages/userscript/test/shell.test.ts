@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { exportSchedule, type ExportResult, type StateStore } from '@adp-calendar/core';
-import { createPageAdpSource } from '../src/adp-source.ts';
+import { createPageAdpSource, exportSchedule, type ExportResult, type StateStore } from '@adp-calendar/core';
 import { startUserscript, type PanelView, type ShellDom } from '../src/shell.ts';
 
 const encoded = `https://workforcenow.adp.com/theme/legacyAppShell.html?href=${encodeURIComponent(
   '/TLMWeb/MDFHost?pg=430&TLM_POSID=POS-0001',
 )}`;
 
-function memoryState(positionId: string | null): StateStore & { saved: string | null } {
-  const state = { saved: positionId };
+function memoryState(positionId: string | null): StateStore & { saved: string | null; reads: number; writes: number } {
+  const state = { saved: positionId, reads: 0, writes: 0 };
   return {
     get saved() {
       return state.saved;
@@ -16,10 +15,18 @@ function memoryState(positionId: string | null): StateStore & { saved: string | 
     set saved(value: string | null) {
       state.saved = value;
     },
+    get reads() {
+      return state.reads;
+    },
+    get writes() {
+      return state.writes;
+    },
     async getPositionId() {
+      state.reads += 1;
       return state.saved;
     },
     async setPositionId(next) {
+      state.writes += 1;
       state.saved = next;
     },
     async clearPositionId() {
@@ -233,6 +240,27 @@ describe('userscript Export panel', () => {
     await shell.rescan();
 
     expect(ui.renders()).toBe(0);
+  });
+
+  it('writes an unchanged Position only once across repeated rescans', async () => {
+    const state = memoryState(null);
+    const shell = startUserscript({ dom: fakeDom([encoded]).dom, state, runExport: async () => ok() });
+
+    for (let index = 0; index < 100; index += 1) {
+      await shell.rescan();
+    }
+
+    expect(state.saved).toBe('POS-0001');
+    expect(state.writes).toBe(1);
+  });
+
+  it('reads the Position once for one export', async () => {
+    const state = memoryState('POS-0001');
+    const shell = startUserscript({ dom: fakeDom([]).dom, state, runExport: async () => ok() });
+
+    await shell.exportNow();
+
+    expect(state.reads).toBe(1);
   });
 
   it('asks the user to sign in when the ADP Session is dead', async () => {

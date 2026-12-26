@@ -94,9 +94,19 @@ const ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17M12 13v5M9.5 15.5 12 18l2.5-2.5"/></svg>';
 
 export function iframeSrcs(doc: Document): string[] {
-  return [...doc.querySelectorAll('iframe')]
-    .map((frame) => frame.getAttribute('src') || frame.src)
-    .filter((src): src is string => Boolean(src));
+  const frames = doc.getElementsByTagName('iframe');
+  const srcs: string[] = [];
+  for (let index = 0; index < frames.length; index += 1) {
+    const frame = frames.item(index);
+    if (!frame) {
+      continue;
+    }
+    const src = frame.getAttribute('src') || frame.src;
+    if (src) {
+      srcs.push(src);
+    }
+  }
+  return srcs;
 }
 
 export function mountPanel(initial: PanelView, onExport: () => void, closeLabel: string): ExportPanel {
@@ -127,10 +137,10 @@ export function mountPanel(initial: PanelView, onExport: () => void, closeLabel:
     button.disabled = view.busy;
     button.setAttribute('aria-busy', String(view.busy));
     message.hidden = view.message === null;
-    text.replaceChildren();
     if (!view.message) {
       return;
     }
+    text.replaceChildren();
     message.dataset.tone = view.message.tone;
     text.append(document.createTextNode(view.message.text));
     if (view.message.link) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readPositionId } from '../src/position.ts';
+import { readPositionId } from '@adp-calendar/core';
 
 const encoded = `https://workforcenow.adp.com/theme/legacyAppShell.html?href=${encodeURIComponent(
   '/TLMWeb/MDFHost?pg=430&now=1&TLM_PFID=PF-0001&TLM_POSID=POS-0001',

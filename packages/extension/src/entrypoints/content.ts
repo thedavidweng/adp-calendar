@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { extensionStorage } from '../browser/extension-storage.ts';
 import { capturePosition } from '../capture-position.ts';
-import { calendarPositionRequest, captureCalendarPosition } from '../capture-calendar-position.ts';
+import { calendarPositionRequest, captureCalendarPosition } from '@adp-calendar/core/calendar-position';
 import { createStoredState } from '../storage.ts';
 import { PAGE_LOAD_MESSAGE } from '../sync-trigger.ts';
 
