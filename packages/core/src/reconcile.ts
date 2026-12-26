@@ -14,37 +14,35 @@ export function planReconciliation(
   desired: readonly ShiftCalendarEvent[],
   today: string,
 ): ReconciliationPlan {
-  const wanted = new Map(desired.map((event) => [event.id, event]));
-  const seen = new Set<string>();
+  const wanted = new Map<string, ShiftCalendarEvent>();
+  for (const event of desired) {
+    wanted.set(event.id, event);
+  }
   const plan: ReconciliationPlan = { toRestore: [], toDelete: [], toUpdate: [], toInsert: [] };
 
   for (const event of listed) {
     const want = wanted.get(event.id);
     if (event.status === 'cancelled') {
       if (want) {
-        seen.add(event.id);
+        wanted.delete(event.id);
         plan.toRestore.push(want);
       }
       continue;
     }
-    if (startDate(event) < today) {
+    if (startsBeforeToday(event, today)) {
       continue;
     }
     if (!want) {
       plan.toDelete.push(event.id);
       continue;
     }
-    seen.add(event.id);
+    wanted.delete(event.id);
     if (!sameEvent(event, want)) {
       plan.toUpdate.push(want);
     }
   }
 
-  for (const event of desired) {
-    if (!seen.has(event.id)) {
-      plan.toInsert.push(event);
-    }
-  }
+  plan.toInsert = Array.from(wanted.values());
 
   return plan;
 }
@@ -54,6 +52,13 @@ export async function runBounded<T>(
   concurrency: number,
   worker: (item: T) => Promise<void>,
 ): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  if (items.length === 1) {
+    await worker(items[0] as T);
+    return;
+  }
   let next = 0;
   let failed = false;
   const lanes = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
@@ -71,8 +76,8 @@ export async function runBounded<T>(
   await Promise.all(lanes);
 }
 
-function startDate(event: ShiftCalendarEvent): string {
-  return 'date' in event.start ? event.start.date : event.start.dateTime.slice(0, 10);
+function startsBeforeToday(event: ShiftCalendarEvent, today: string): boolean {
+  return 'date' in event.start ? event.start.date < today : event.start.dateTime < today;
 }
 
 function sameEvent(existing: ShiftCalendarEvent, desired: ShiftCalendarEvent): boolean {
@@ -86,10 +91,10 @@ function sameEvent(existing: ShiftCalendarEvent, desired: ShiftCalendarEvent): b
 }
 
 function sameWhen(existing: ShiftCalendarWhen, desired: ShiftCalendarWhen): boolean {
-  if ('date' in existing || 'date' in desired) {
-    return 'date' in existing && 'date' in desired && existing.date === desired.date;
+  if ('dateTime' in existing && 'dateTime' in desired) {
+    return existing.dateTime === desired.dateTime && existing.timeZone === desired.timeZone;
   }
-  return existing.dateTime === desired.dateTime && existing.timeZone === desired.timeZone;
+  return 'date' in existing && 'date' in desired && existing.date === desired.date;
 }
 
 function transparency(event: ShiftCalendarEvent): 'transparent' | 'opaque' {
