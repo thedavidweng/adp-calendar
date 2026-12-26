@@ -54,7 +54,7 @@ registerTimeZoneMenu({
 let lastSrcs: string | null = null;
 const scan = () => {
   const srcs = iframeSrcs(document).join('\u001f');
-  if (srcs === lastSrcs) {
+  if (srcs !== '' && srcs === lastSrcs) {
     return;
   }
   lastSrcs = srcs;
