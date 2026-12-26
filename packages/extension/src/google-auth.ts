@@ -34,7 +34,9 @@ export function buildAuthUrl(input: { clientId: string; redirectUri: string; int
 }
 
 export function readAccessToken(redirectUrl: string, nowMs: number): StoredGoogleToken | null {
-  const hash = new URL(redirectUrl).hash.replace(/^#/, '');
+  new URL(redirectUrl);
+  const hashIndex = redirectUrl.indexOf('#');
+  const hash = hashIndex < 0 ? '' : redirectUrl.slice(hashIndex + 1);
   const params = new URLSearchParams(hash);
   const accessToken = params.get('access_token');
   if (!accessToken) {
