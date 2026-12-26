@@ -38,7 +38,7 @@ jobs:
           sed -i "s#assets/site.css\"#assets/site.css?v=$v\"#" site/*.html site/*/index.html
           ! grep -rL "site.css?v=$v" site/*.html site/*/index.html | grep .
         shell: bash
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
       - id: deployment
