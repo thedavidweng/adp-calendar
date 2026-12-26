@@ -20,13 +20,14 @@ export function shiftsToIcs(
   lines.push(foldLine(`TIMEZONE-ID:${timeZone}`), foldLine(`X-WR-TIMEZONE:${timeZone}`));
   const stamp = dtstamp();
   for (const shift of shifts) {
+    const [start, end] = orderedEndpoints(shift.start, shift.end);
     lines.push(
       'BEGIN:VEVENT',
       foldLine(`UID:${shift.uid}`),
       'SEQUENCE:0',
       `DTSTAMP:${stamp}`,
-      foldLine(`DTSTART;TZID=${timeZone}:${compactDateTime(shift.start)}`),
-      foldLine(`DTEND;TZID=${timeZone}:${compactDateTime(shift.end)}`),
+      foldLine(`DTSTART;TZID=${timeZone}:${start}`),
+      foldLine(`DTEND;TZID=${timeZone}:${end}`),
       foldLine(`SUMMARY:${escapeText(shift.title)}`),
     );
     if (shift.description) {
@@ -70,6 +71,12 @@ function compactDateTime(value: string): string {
     value.slice(14, 16) +
     value.slice(17, 19)
   );
+}
+
+function orderedEndpoints(startValue: string, endValue: string): [string, string] {
+  const start = compactDateTime(startValue);
+  const end = compactDateTime(endValue);
+  return end < start ? [end, start] : [start, end];
 }
 
 function compactDate(value: string): string {

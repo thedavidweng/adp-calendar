@@ -272,6 +272,12 @@ describe('Export of Shifts', () => {
       start: '2026-09-29T17:00:00',
       end: '2026-10-01T19:00:00',
     });
+    const exported = shiftsToIcs(parsed.shifts, parsed.holidays, timeZone);
+    const negativeEvent = [...exported.matchAll(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g)]
+      .map((match) => match[0])
+      .find((block) => block.includes('UID:adpsshiftobj-1@adp-schedule-export'));
+    expect(negativeEvent).toContain(`DTSTART;TZID=${timeZone}:20260925T133000`);
+    expect(negativeEvent).toContain(`DTEND;TZID=${timeZone}:20260927T153000`);
   });
 
   it('returns identical ICS text across repeated exports in one time zone', () => {
