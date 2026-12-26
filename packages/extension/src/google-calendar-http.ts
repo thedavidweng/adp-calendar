@@ -70,15 +70,20 @@ export function readEvent(item: GoogleEvent, fallbackZone: string): ListedShiftC
   }
   const transparency =
     item.transparency === 'transparent' || item.transparency === 'opaque' ? item.transparency : undefined;
-  return {
+  const event: ShiftCalendarEvent = {
     id: item.id,
     title: item.summary ?? '',
-    ...(item.description ? { description: item.description } : {}),
     start: readWhen(item.start, fallbackZone),
     end: readWhen(item.end, fallbackZone),
-    ...(transparency ? { transparency } : {}),
     status: 'confirmed',
   };
+  if (item.description) {
+    event.description = item.description;
+  }
+  if (transparency) {
+    event.transparency = transparency;
+  }
+  return event;
 }
 
 export function readWhen(value: GoogleWhen, fallbackZone: string): ShiftCalendarWhen {
@@ -98,13 +103,14 @@ export async function requestJson(
   path: string,
   init?: RequestInit,
 ): Promise<unknown> {
-  const response = await fetchImpl(`${API}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-  });
+  const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
+  if (init?.body != null) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetchImpl(
+    `${API}${path}`,
+    init ? { ...init, headers } : { headers },
+  );
   if (response.status === 401 || response.status === 403) {
     throw new ShiftCalendarError('google-auth');
   }

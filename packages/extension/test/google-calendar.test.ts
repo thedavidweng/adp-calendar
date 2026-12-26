@@ -1,6 +1,7 @@
 import { SHIFT_CALENDAR_DESCRIPTION, SHIFT_CALENDAR_NAME, ShiftCalendarError } from '@adp-calendar/core';
 import { describe, expect, it } from 'vitest';
 import { createGoogleShiftCalendar } from '../src/google-calendar.ts';
+import { localDateTime } from '../src/google-calendar-time.ts';
 
 const timeZone = 'America/Vancouver';
 
@@ -21,15 +22,17 @@ function wallClock(instant: Date, zone: string): string {
 }
 
 function mockFetch(routes: Array<{ path: string; status: number; body?: unknown }>) {
-  const calls: Array<{ url: string; method: string; authorization: string; body: unknown }> = [];
+  const calls: Array<{ url: string; method: string; authorization: string; contentType: string | null; body: unknown }> = [];
   const remaining = routes.map((route) => ({ ...route }));
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
     const raw = typeof init?.body === 'string' ? init.body : '';
+    const headers = new Headers(init?.headers);
     calls.push({
       url,
       method: init?.method ?? 'GET',
-      authorization: new Headers(init?.headers).get('Authorization') ?? '',
+      authorization: headers.get('Authorization') ?? '',
+      contentType: headers.get('Content-Type'),
       body: raw ? (JSON.parse(raw) as unknown) : null,
     });
     const path = new URL(url).pathname;
@@ -62,6 +65,21 @@ function memoryIds(initial: string | null = null) {
   };
 }
 
+describe('Google Calendar time conversion', () => {
+  it.each([
+    ['2026-10-05T17:00:00', '2026-10-05T17:00:00'],
+    ['2026-10-06T00:00:00Z', '2026-10-05T17:00:00'],
+    ['2026-10-06T03:00:00+03:00', '2026-10-05T17:00:00'],
+    ['2026-10-06T00:00:00.250Z', '2026-10-05T17:00:00'],
+  ])('normalizes %s to Vancouver wall time', (dateTime, expected) => {
+    expect(localDateTime(dateTime, timeZone)).toBe(expected);
+  });
+
+  it.each(['2026-10-05T17:00:00+99:99', 'not-a-date'])('rejects an invalid Google dateTime %s', (dateTime) => {
+    expect(() => localDateTime(dateTime, timeZone)).toThrow(ShiftCalendarError);
+  });
+});
+
 describe('Google Shift Calendar', () => {
   it('recovers an existing calendar after local storage is lost, including hidden calendars on later pages', async () => {
     const { fetchImpl, calls } = mockFetch([
@@ -87,6 +105,7 @@ describe('Google Shift Calendar', () => {
     expect(new URL(calls[0]!.url).searchParams.get('minAccessRole')).toBe('owner');
     expect(new URL(calls[1]!.url).searchParams.get('pageToken')).toBe('next');
     expect(calls.every((call) => call.method === 'GET')).toBe(true);
+    expect(calls.every((call) => call.contentType === null)).toBe(true);
   });
 
   it('stops on a lookup permission error instead of treating it as no calendar', async () => {
@@ -158,6 +177,9 @@ describe('Google Shift Calendar', () => {
       'POST /calendar/v3/calendars/cal-1/events',
     ]);
     expect(calls.every((call) => call.authorization === 'Bearer ya29.token')).toBe(true);
+    expect(calls[0]?.contentType).toBeNull();
+    expect(calls[1]?.contentType).toBe('application/json');
+    expect(calls[2]?.contentType).toBe('application/json');
     expect(calls[1]?.body).toEqual({
       summary: SHIFT_CALENDAR_NAME,
       description: SHIFT_CALENDAR_DESCRIPTION,
@@ -274,7 +296,10 @@ describe('Google Shift Calendar', () => {
     });
     await calendar.delete('cal-1', 'manual-1');
 
+    expect(calls[0]?.contentType).toBeNull();
+    expect(calls[1]?.contentType).toBeNull();
     expect(calls[2]?.method).toBe('PUT');
+    expect(calls[2]?.contentType).toBe('application/json');
     expect(calls[2]?.body).toEqual({
       summary: 'Shift',
       description: '',
@@ -291,6 +316,7 @@ describe('Google Shift Calendar', () => {
       end: { date: '2026-10-13' },
     });
     expect(calls[4]?.method).toBe('DELETE');
+    expect(calls[4]?.contentType).toBeNull();
   });
 
   it('reads every events page while keeping the same time window parameters', async () => {

@@ -30,7 +30,7 @@ export function createGoogleShiftCalendar(
       const rememberedId = await calendarIds.load();
       let calendarId = rememberedId;
       if (!calendarId) {
-        const matches: string[] = [];
+        let bestId: string | undefined;
         let pageToken: string | undefined;
         do {
           const params = new URLSearchParams({ minAccessRole: 'owner', showHidden: 'true', maxResults: '250' });
@@ -40,13 +40,13 @@ export function createGoogleShiftCalendar(
             nextPageToken?: string;
           };
           for (const item of body.items ?? []) {
-            if (item.id && item.summary === name && item.description === SHIFT_CALENDAR_DESCRIPTION) {
-              matches.push(item.id);
+            if (item.id && item.summary === name && item.description === SHIFT_CALENDAR_DESCRIPTION && (!bestId || item.id < bestId)) {
+              bestId = item.id;
             }
           }
           pageToken = body.nextPageToken;
         } while (pageToken);
-        calendarId = matches.sort()[0] ?? null;
+        calendarId = bestId ?? null;
         if (!calendarId) return null;
       }
       let body: CalendarResource;
@@ -87,23 +87,21 @@ export function createGoogleShiftCalendar(
       const encodedId = encodeURIComponent(calendarId);
       const timeMin = rfc3339At(range.startDate, '00:00:00', range.timeZone);
       const timeMax = rfc3339At(addDays(range.endDate, 1), '00:00:00', range.timeZone);
+      const staticQuery = new URLSearchParams({
+        maxResults: '2500',
+        singleEvents: 'true',
+        showDeleted: 'true',
+        orderBy: 'startTime',
+        timeMin,
+        timeMax,
+      }).toString();
       let pageToken: string | undefined;
       do {
-        const params = new URLSearchParams({
-          maxResults: '2500',
-          singleEvents: 'true',
-          showDeleted: 'true',
-          orderBy: 'startTime',
-          timeMin,
-          timeMax,
-        });
-        if (pageToken) {
-          params.set('pageToken', pageToken);
-        }
+        const query = pageToken ? `${staticQuery}&pageToken=${encodeURIComponent(pageToken)}` : staticQuery;
         const body = (await requestJson(
           fetchImpl,
           accessToken,
-          `${eventsPath(encodedId)}?${params}`,
+          `${eventsPath(encodedId)}?${query}`,
         )) as GoogleEventList;
         for (const item of body.items ?? []) {
           events.push(readEvent(item, range.timeZone));
