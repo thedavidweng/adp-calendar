@@ -1023,6 +1023,14 @@ describe('ADP source and Position fast paths', () => {
     expect(readPositionId(noise)).toBeNull();
     expect(readPositionId([...noise, scheduleFrame])).toBe('POS-0001');
   });
+
+  it('reads percent-encoded Position and href query keys', () => {
+    expect(readPositionId(['https://workforcenow.adp.com/theme/legacyAppShell.html?TLM%5FPOSID=POS-0001'])).toBe('POS-0001');
+    const encodedHrefKey = `https://workforcenow.adp.com/theme/legacyAppShell.html?%68ref=${encodeURIComponent(
+      '/TLMWeb/MDFHost?TLM_POSID=POS-0001',
+    )}`;
+    expect(readPositionId([encodedHrefKey])).toBe('POS-0001');
+  });
 });
 
 function trackedState(initial: string | null): { state: StateStore; position: () => string | null } {
