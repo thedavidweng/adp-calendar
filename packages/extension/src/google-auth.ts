@@ -3,6 +3,7 @@ export const GOOGLE_CALENDAR_LIST_SCOPE = 'https://www.googleapis.com/auth/calen
 
 export const GOOGLE_EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
 
+const GOOGLE_SCOPES = `${GOOGLE_CALENDAR_SCOPE} ${GOOGLE_CALENDAR_LIST_SCOPE} ${GOOGLE_EMAIL_SCOPE}`;
 const TOKEN_SKEW_MS = 60_000;
 const DEFAULT_EXPIRES_IN_SECONDS = 3600;
 
@@ -23,7 +24,7 @@ export function buildAuthUrl(input: { clientId: string; redirectUri: string; int
   url.searchParams.set('client_id', input.clientId);
   url.searchParams.set('response_type', 'token');
   url.searchParams.set('redirect_uri', input.redirectUri);
-  url.searchParams.set('scope', `${GOOGLE_CALENDAR_SCOPE} ${GOOGLE_CALENDAR_LIST_SCOPE} ${GOOGLE_EMAIL_SCOPE}`);
+  url.searchParams.set('scope', GOOGLE_SCOPES);
   if (input.email) url.searchParams.set('login_hint', input.email);
   if (!input.interactive) {
     url.searchParams.set('prompt', 'none');
@@ -34,10 +35,8 @@ export function buildAuthUrl(input: { clientId: string; redirectUri: string; int
 }
 
 export function readAccessToken(redirectUrl: string, nowMs: number): StoredGoogleToken | null {
-  new URL(redirectUrl);
-  const hashIndex = redirectUrl.indexOf('#');
-  const hash = hashIndex < 0 ? '' : redirectUrl.slice(hashIndex + 1);
-  const params = new URLSearchParams(hash);
+  const url = new URL(redirectUrl);
+  const params = new URLSearchParams(url.hash.slice(1));
   const accessToken = params.get('access_token');
   if (!accessToken) {
     return null;

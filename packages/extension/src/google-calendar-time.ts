@@ -2,10 +2,17 @@ import { ShiftCalendarError } from '@adp-calendar/core/ports';
 
 const TWO_DIGIT = Array.from({ length: 100 }, (_, value) => String(value).padStart(2, '0'));
 const FORMATTER_CACHE_LIMIT = 64;
+const OFFSET_ZONE_CACHE_LIMIT = 64;
+const WEEK_MS = 604_800_000;
+const TRANSITION_WEEK = Number.POSITIVE_INFINITY;
 const formatters = new Map<string, Intl.DateTimeFormat>();
-const scratchWall: WallClock = { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0 };
+const offsetWeeksByZone = new Map<string, Map<number, number>>();
+let mruFormatterZone = '';
+let mruFormatter: Intl.DateTimeFormat | undefined;
+let mruOffsetZone = '';
+let mruOffsetWeeks: Map<number, number> | undefined;
 
-export interface WallClock {
+interface WallClock {
   year: number;
   month: number;
   day: number;
@@ -14,6 +21,14 @@ export interface WallClock {
   second: number;
 }
 
+interface Rfc3339Parsed {
+  epochMs: number;
+  inputOffsetMs: number;
+}
+
+const scratchWall: WallClock = { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0 };
+const scratchRfc3339: Rfc3339Parsed = { epochMs: 0, inputOffsetMs: 0 };
+
 export function localDateTime(dateTime: string, timeZone: string): string {
   if (isBareDateTime(dateTime)) {
     return dateTime;
@@ -21,17 +36,26 @@ export function localDateTime(dateTime: string, timeZone: string): string {
   if (!hasOffsetSuffix(dateTime)) {
     throw new ShiftCalendarError('google-error');
   }
-  const parsed = rfc3339EpochMs(dateTime);
-  let instant: number | Date = parsed;
-  if (Number.isNaN(parsed)) {
+  let epochMs: number;
+  let inputOffsetMs = NaN;
+  if (parseRfc3339(dateTime, scratchRfc3339)) {
+    epochMs = scratchRfc3339.epochMs;
+    inputOffsetMs = scratchRfc3339.inputOffsetMs;
+  } else {
     const fallback = new Date(dateTime);
-    if (Number.isNaN(fallback.getTime())) {
+    epochMs = fallback.getTime();
+    if (Number.isNaN(epochMs)) {
       throw new ShiftCalendarError('google-error');
     }
-    instant = fallback;
   }
-  const wall = scratchWallClock(instant, timeZone);
-  return `${wall.year}-${TWO_DIGIT[wall.month]!}-${TWO_DIGIT[wall.day]!}T${TWO_DIGIT[wall.hour]!}:${TWO_DIGIT[wall.minute]!}:${TWO_DIGIT[wall.second]!}`;
+  const offsetMs = cachedOffsetMs(epochMs, timeZone);
+  if (offsetMs !== TRANSITION_WEEK) {
+    if (inputOffsetMs === offsetMs) {
+      return dateTime.slice(0, 19);
+    }
+    return formatUtcShifted(epochMs + offsetMs);
+  }
+  return formatWallClock(scratchWallClock(epochMs, timeZone));
 }
 
 export function rfc3339At(date: string, time: string, timeZone: string): string {
@@ -48,6 +72,10 @@ export function rfc3339At(date: string, time: string, timeZone: string): string 
     throw new ShiftCalendarError('google-error');
   }
   const desired = Date.UTC(year, month - 1, day, hour, minute, second);
+  const constantOffsetMs = constantOffsetAtLocal(desired, timeZone);
+  if (constantOffsetMs !== TRANSITION_WEEK) {
+    return withRfc3339Offset(date, time, constantOffsetMs);
+  }
   let utc = desired;
   let converged = false;
   let offsetWallUtc = 0;
@@ -66,18 +94,66 @@ export function rfc3339At(date: string, time: string, timeZone: string): string 
     const wall = scratchWallClock(utc, timeZone);
     offsetWallUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
   }
-  const offsetMinutes = Math.round((offsetWallUtc - utc) / 60000);
+  return withRfc3339Offset(date, time, offsetWallUtc - utc);
+}
+
+function withRfc3339Offset(date: string, time: string, offsetMs: number): string {
+  const offsetMinutes = Math.round(offsetMs / 60000);
   const sign = offsetMinutes >= 0 ? '+' : '-';
   const abs = Math.abs(offsetMinutes);
   return `${date}T${time}${sign}${TWO_DIGIT[Math.floor(abs / 60)]!}:${TWO_DIGIT[abs % 60]!}`;
 }
 
-export function wallClock(instant: Date, timeZone: string): WallClock {
-  const wall = { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0 };
-  if (!wallClockInto(instant, timeZone, wall)) {
-    throw new ShiftCalendarError('google-error');
+function constantOffsetAtLocal(desired: number, timeZone: string): number {
+  const guessedOffsetMs = cachedOffsetMs(desired, timeZone);
+  if (guessedOffsetMs === TRANSITION_WEEK) {
+    return TRANSITION_WEEK;
   }
-  return wall;
+  const utc = desired - guessedOffsetMs;
+  return cachedOffsetMs(utc, timeZone) === guessedOffsetMs ? guessedOffsetMs : TRANSITION_WEEK;
+}
+
+function cachedOffsetMs(instant: number, timeZone: string): number {
+  const bucketIndex = Math.floor(instant / WEEK_MS);
+  let buckets = mruOffsetZone === timeZone ? mruOffsetWeeks : undefined;
+  if (!buckets) {
+    buckets = offsetWeeksByZone.get(timeZone);
+    if (buckets) {
+      offsetWeeksByZone.delete(timeZone);
+      offsetWeeksByZone.set(timeZone, buckets);
+    }
+  }
+  if (buckets) {
+    const cached = buckets.get(bucketIndex);
+    if (cached !== undefined) {
+      mruOffsetZone = timeZone;
+      mruOffsetWeeks = buckets;
+      return cached;
+    }
+  }
+  const bucketStart = bucketIndex * WEEK_MS;
+  const startOffsetMs = probeOffsetMs(bucketStart, timeZone);
+  const endOffsetMs = probeOffsetMs(bucketStart + WEEK_MS, timeZone);
+  const offsetMs = startOffsetMs === endOffsetMs ? startOffsetMs : TRANSITION_WEEK;
+  if (!buckets) {
+    buckets = new Map<number, number>();
+    if (offsetWeeksByZone.size >= OFFSET_ZONE_CACHE_LIMIT) {
+      const oldest = offsetWeeksByZone.keys().next().value as string | undefined;
+      if (oldest !== undefined) {
+        offsetWeeksByZone.delete(oldest);
+      }
+    }
+    offsetWeeksByZone.set(timeZone, buckets);
+  }
+  buckets.set(bucketIndex, offsetMs);
+  mruOffsetZone = timeZone;
+  mruOffsetWeeks = buckets;
+  return offsetMs;
+}
+
+function probeOffsetMs(instant: number, timeZone: string): number {
+  const wall = scratchWallClock(instant, timeZone);
+  return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - instant;
 }
 
 function isBareDateTime(text: string): boolean {
@@ -110,16 +186,16 @@ function hasOffsetSuffix(text: string): boolean {
     twoDigitsAt(text, length - 2) >= 0;
 }
 
-function rfc3339EpochMs(text: string): number {
+function parseRfc3339(text: string, parsed: Rfc3339Parsed): boolean {
   const length = text.length;
-  if ((length !== 20 && length !== 25) ||
+  if (length < 20 ||
     text.charCodeAt(4) !== 45 ||
     text.charCodeAt(7) !== 45 ||
     text.charCodeAt(10) !== 84 ||
     text.charCodeAt(13) !== 58 ||
     text.charCodeAt(16) !== 58
   ) {
-    return NaN;
+    return false;
   }
   const year = fourDigitsAt(text, 0);
   const month = twoDigitsAt(text, 5);
@@ -128,20 +204,54 @@ function rfc3339EpochMs(text: string): number {
   const minute = twoDigitsAt(text, 14);
   const second = twoDigitsAt(text, 17);
   if (year < 100 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
-    return NaN;
+    return false;
   }
-  const localUtc = Date.UTC(year, month - 1, day, hour, minute, second);
-  if (length === 20) {
-    return text.charCodeAt(19) === 90 ? localUtc : NaN;
+  let index = 19;
+  let millisecond = 0;
+  if (text.charCodeAt(index) === 46) {
+    index += 1;
+    let fractionDigits = 0;
+    while (index < length) {
+      const digit = text.charCodeAt(index) - 48;
+      if (digit < 0 || digit > 9) {
+        break;
+      }
+      if (fractionDigits < 3) {
+        millisecond = millisecond * 10 + digit;
+      }
+      fractionDigits += 1;
+      index += 1;
+    }
+    if (fractionDigits === 0) {
+      return false;
+    }
+    if (fractionDigits === 1) {
+      millisecond *= 100;
+    } else if (fractionDigits === 2) {
+      millisecond *= 10;
+    }
   }
-  const sign = text.charCodeAt(19);
-  const offsetHour = twoDigitsAt(text, 20);
-  const offsetMinute = twoDigitsAt(text, 23);
-  if ((sign !== 43 && sign !== 45) || text.charCodeAt(22) !== 58 || offsetHour < 0 || offsetHour > 23 || offsetMinute < 0 || offsetMinute > 59) {
-    return NaN;
+  let inputOffsetMs: number;
+  const remaining = length - index;
+  if (remaining === 1 && text.charCodeAt(index) === 90) {
+    inputOffsetMs = 0;
+  } else if (remaining === 6) {
+    const sign = text.charCodeAt(index);
+    const offsetHour = twoDigitsAt(text, index + 1);
+    const offsetMinute = twoDigitsAt(text, index + 4);
+    if ((sign !== 43 && sign !== 45) || text.charCodeAt(index + 3) !== 58 || offsetHour < 0 || offsetHour > 23 || offsetMinute < 0 || offsetMinute > 59) {
+      return false;
+    }
+    inputOffsetMs = (offsetHour * 60 + offsetMinute) * 60000;
+    if (sign === 45) {
+      inputOffsetMs = -inputOffsetMs;
+    }
+  } else {
+    return false;
   }
-  const offsetMs = (offsetHour * 60 + offsetMinute) * 60000;
-  return sign === 43 ? localUtc - offsetMs : localUtc + offsetMs;
+  parsed.inputOffsetMs = inputOffsetMs;
+  parsed.epochMs = Date.UTC(year, month - 1, day, hour, minute, second, millisecond) - inputOffsetMs;
+  return true;
 }
 
 function daysInMonth(year: number, month: number): number {
@@ -151,14 +261,14 @@ function daysInMonth(year: number, month: number): number {
   return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 
-function scratchWallClock(instant: number | Date, timeZone: string): WallClock {
+function scratchWallClock(instant: number, timeZone: string): WallClock {
   if (!wallClockInto(instant, timeZone, scratchWall)) {
     throw new ShiftCalendarError('google-error');
   }
   return scratchWall;
 }
 
-function wallClockInto(instant: number | Date, timeZone: string, wall: WallClock): boolean {
+function wallClockInto(instant: number, timeZone: string, wall: WallClock): boolean {
   const text = formatterFor(timeZone).format(instant);
   const yearEnd = text.length - 10;
   if (
@@ -194,8 +304,14 @@ function wallClockInto(instant: number | Date, timeZone: string, wall: WallClock
 }
 
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
+  if (mruFormatterZone === timeZone && mruFormatter) {
+    return mruFormatter;
+  }
   let formatter = formatters.get(timeZone);
-  if (!formatter) {
+  if (formatter) {
+    formatters.delete(timeZone);
+    formatters.set(timeZone, formatter);
+  } else {
     formatter = new Intl.DateTimeFormat('en-US', {
       timeZone,
       hourCycle: 'h23',
@@ -214,7 +330,18 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
     }
     formatters.set(timeZone, formatter);
   }
+  mruFormatterZone = timeZone;
+  mruFormatter = formatter;
   return formatter;
+}
+
+function formatWallClock(wall: WallClock): string {
+  return `${wall.year}-${TWO_DIGIT[wall.month]!}-${TWO_DIGIT[wall.day]!}T${TWO_DIGIT[wall.hour]!}:${TWO_DIGIT[wall.minute]!}:${TWO_DIGIT[wall.second]!}`;
+}
+
+function formatUtcShifted(instant: number): string {
+  const shifted = new Date(instant);
+  return `${shifted.getUTCFullYear()}-${TWO_DIGIT[shifted.getUTCMonth() + 1]!}-${TWO_DIGIT[shifted.getUTCDate()]!}T${TWO_DIGIT[shifted.getUTCHours()]!}:${TWO_DIGIT[shifted.getUTCMinutes()]!}:${TWO_DIGIT[shifted.getUTCSeconds()]!}`;
 }
 
 function digitsBetween(text: string, start: number, end: number): number {
