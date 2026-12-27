@@ -109,7 +109,39 @@ export function iframeSrcs(doc: Document): string[] {
   return srcs;
 }
 
-export function mountPanel(initial: PanelView, onExport: () => void, closeLabel: string): ExportPanel {
+export function createIframeScan(readSrcs: () => readonly string[], rescan: (srcs: readonly string[]) => void): () => void {
+  let lastSrcs: string | null = null;
+  return () => {
+    const srcs = readSrcs();
+    const joined = srcs.join('\u001f');
+    if (joined === lastSrcs) {
+      return;
+    }
+    lastSrcs = joined;
+    rescan(srcs);
+  };
+}
+
+function sameMessage(left: PanelView['message'], right: PanelView['message']): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  const leftLink = left.link;
+  const rightLink = right.link;
+  const sameLinkValue =
+    leftLink === rightLink ||
+    (leftLink !== undefined && rightLink !== undefined && leftLink.href === rightLink.href && leftLink.label === rightLink.label);
+  return left.text === right.text && left.tone === right.tone && sameLinkValue;
+}
+
+function sameView(left: PanelView | null, right: PanelView): boolean {
+  return left !== null && left.label === right.label && left.busy === right.busy && sameMessage(left.message, right.message);
+}
+
+export function mountPanel(initial: PanelView, onExport: () => void, closeLabel: string, onDismiss?: () => void): ExportPanel {
   document.getElementById(HOST_ID)?.remove();
   const host = document.createElement('div');
   host.id = HOST_ID;
@@ -128,29 +160,40 @@ export function mountPanel(initial: PanelView, onExport: () => void, closeLabel:
   close.title = closeLabel;
   close.addEventListener('click', () => {
     message.hidden = true;
+    onDismiss?.();
   });
   button.addEventListener('click', onExport);
   (document.body ?? document.documentElement).appendChild(host);
 
+  let previous: PanelView | null = null;
   const render = (view: PanelView): void => {
-    label.textContent = view.label;
-    button.disabled = view.busy;
-    button.setAttribute('aria-busy', String(view.busy));
-    message.hidden = view.message === null;
-    if (!view.message) {
+    if (sameView(previous, view)) {
       return;
     }
-    text.replaceChildren();
-    message.dataset.tone = view.message.tone;
-    text.append(document.createTextNode(view.message.text));
-    if (view.message.link) {
-      const link = document.createElement('a');
-      link.href = view.message.link.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = view.message.link.label;
-      text.append(document.createElement('br'), link);
+    if (!previous || previous.label !== view.label) {
+      label.textContent = view.label;
     }
+    if (!previous || previous.busy !== view.busy) {
+      button.disabled = view.busy;
+      button.setAttribute('aria-busy', String(view.busy));
+    }
+    if (!previous || !sameMessage(previous.message, view.message)) {
+      message.hidden = view.message === null;
+      if (view.message) {
+        text.replaceChildren();
+        message.dataset.tone = view.message.tone;
+        text.append(document.createTextNode(view.message.text));
+        if (view.message.link) {
+          const link = document.createElement('a');
+          link.href = view.message.link.href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = view.message.link.label;
+          text.append(document.createElement('br'), link);
+        }
+      }
+    }
+    previous = view;
   };
   render(initial);
   return { render };

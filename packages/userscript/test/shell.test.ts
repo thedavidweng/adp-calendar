@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createPageAdpSource, exportSchedule, type ExportResult, type StateStore } from '@adp-calendar/core';
+import { createIframeScan } from '../src/dom.ts';
 import { startUserscript, type PanelView, type ShellDom } from '../src/shell.ts';
 
 const encoded = `https://workforcenow.adp.com/theme/legacyAppShell.html?href=${encodeURIComponent(
   '/TLMWeb/MDFHost?pg=430&TLM_POSID=POS-0001',
 )}`;
 
-function memoryState(positionId: string | null): StateStore & { saved: string | null; reads: number; writes: number } {
-  const state = { saved: positionId, reads: 0, writes: 0 };
+function memoryState(
+  positionId: string | null,
+): StateStore & { saved: string | null; reads: number; writes: number; revision: number; positionRevision(): number } {
+  const state = { saved: positionId, reads: 0, writes: 0, revision: 0 };
   return {
     get saved() {
       return state.saved;
@@ -21,15 +24,23 @@ function memoryState(positionId: string | null): StateStore & { saved: string | 
     get writes() {
       return state.writes;
     },
+    get revision() {
+      return state.revision;
+    },
+    positionRevision() {
+      return state.revision;
+    },
     async getPositionId() {
       state.reads += 1;
       return state.saved;
     },
     async setPositionId(next) {
       state.writes += 1;
+      state.revision += 1;
       state.saved = next;
     },
     async clearPositionId() {
+      state.revision += 1;
       state.saved = null;
     },
   };
@@ -39,15 +50,19 @@ function fakeDom(srcs: string[]): {
   dom: ShellDom;
   view: () => PanelView;
   click: () => Promise<void>;
+  dismiss: () => void;
   downloads: Array<{ filename: string; body: string }>;
   setSrcs: (next: string[]) => void;
   mountCount: () => number;
   renders: () => number;
+  iframeReads: () => number;
 } {
   let current: PanelView = { label: '', busy: false, message: null };
   let onExport: (() => void) | null = null;
+  let onMessageDismiss: (() => void) | null = null;
   let mounts = 0;
   let renders = 0;
+  let iframeReads = 0;
   const downloads: Array<{ filename: string; body: string }> = [];
   let frames = srcs;
   return {
@@ -55,6 +70,7 @@ function fakeDom(srcs: string[]): {
     view: () => current,
     mountCount: () => mounts,
     renders: () => renders,
+    iframeReads: () => iframeReads,
     setSrcs(next) {
       frames = next;
     },
@@ -62,12 +78,19 @@ function fakeDom(srcs: string[]): {
       onExport?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
+    dismiss() {
+      onMessageDismiss?.();
+    },
     dom: {
-      iframeSrcs: () => frames,
-      mountPanel(initial, click) {
+      iframeSrcs: () => {
+        iframeReads += 1;
+        return frames;
+      },
+      mountPanel(initial, click, dismiss) {
         mounts += 1;
         current = initial;
         onExport = click;
+        onMessageDismiss = dismiss ?? null;
         return {
           render(next) {
             renders += 1;
@@ -101,6 +124,42 @@ function redirectedExport(state: StateStore, counter: { calls: number }, respons
 }
 
 describe('userscript Export panel', () => {
+  it('deduplicates empty iframe scans but rescans schedule transitions', () => {
+    let frames: string[] = [];
+    const scans: string[][] = [];
+    const scan = createIframeScan(
+      () => frames,
+      (srcs) => {
+        scans.push([...srcs]);
+      },
+    );
+
+    scan();
+    scan();
+    expect(scans).toEqual([[]]);
+
+    frames = [encoded];
+    scan();
+    scan();
+    expect(scans).toEqual([[], [encoded]]);
+
+    frames = [];
+    scan();
+    scan();
+    expect(scans).toEqual([[], [encoded], []]);
+  });
+
+  it('uses supplied iframe srcs without scanning the document again', async () => {
+    const state = memoryState(null);
+    const ui = fakeDom([]);
+    const shell = startUserscript({ dom: ui.dom, state, runExport: async () => ok() });
+
+    await shell.rescan([encoded]);
+
+    expect(state.saved).toBe('POS-0001');
+    expect(ui.iframeReads()).toBe(0);
+  });
+
   it('caches the Position from a schedule iframe and mounts one Export button without a hint', async () => {
     const state = memoryState(null);
     const ui = fakeDom([encoded]);
@@ -252,6 +311,47 @@ describe('userscript Export panel', () => {
 
     expect(state.saved).toBe('POS-0001');
     expect(state.writes).toBe(1);
+    expect(state.reads).toBe(1);
+  });
+
+  it('rereads the Position after a synced storage change', async () => {
+    const state = memoryState(null);
+    const ui = fakeDom([encoded]);
+    const shell = startUserscript({ dom: ui.dom, state, runExport: async () => ok() });
+
+    await shell.rescan();
+    expect(state.reads).toBe(1);
+    await state.setPositionId('POS-0002');
+    await shell.rescan();
+
+    expect(state.reads).toBe(2);
+    expect(state.saved).toBe('POS-0001');
+  });
+
+  it('does not re-render an unchanged hint', async () => {
+    const ui = fakeDom([]);
+    const shell = startUserscript({ dom: ui.dom, state: memoryState(null), runExport: async () => ok() });
+
+    await shell.rescan();
+    await ui.click();
+    await ui.click();
+
+    expect(ui.renders()).toBe(1);
+  });
+
+  it('shows the hint again after it is dismissed', async () => {
+    const ui = fakeDom([]);
+    const shell = startUserscript({ dom: ui.dom, state: memoryState(null), runExport: async () => ok() });
+
+    await shell.rescan();
+    await ui.click();
+    expect(ui.view().message).toEqual({ text: openCalendar, tone: 'info' });
+    ui.dismiss();
+    expect(ui.view().message).toBeNull();
+    await ui.click();
+
+    expect(ui.view().message).toEqual({ text: openCalendar, tone: 'info' });
+    expect(ui.renders()).toBe(3);
   });
 
   it('reads the Position once for one export', async () => {
@@ -361,7 +461,7 @@ describe('userscript Export panel', () => {
 
   it('clears an invalid Position and waits for Calendar to be opened again', async () => {
     const state = memoryState('POS-0001');
-    const ui = fakeDom([]);
+    const ui = fakeDom([encoded]);
     let exports = 0;
     const shell = startUserscript({
       dom: ui.dom,
@@ -399,6 +499,54 @@ describe('userscript Export panel', () => {
     expect(state.saved).toBeNull();
     expect(exports).toBe(2);
     expect(ui.downloads).toEqual([]);
+  });
+
+  it('does not clear a newer Position after rejecting the old one', async () => {
+    const state = memoryState('POS-OLD');
+    const shell = startUserscript({
+      dom: fakeDom([]).dom,
+      state,
+      runExport: async () => {
+        await state.setPositionId('POS-NEW');
+        return { ok: false, reason: 'position-invalid' };
+      },
+    });
+
+    await shell.exportNow();
+
+    expect(state.saved).toBe('POS-NEW');
+  });
+
+  it('accepts the same invalid Position when Calendar opens on a page that had no iframe', async () => {
+    const state = memoryState('POS-0001');
+    const ui = fakeDom([]);
+    let invalid = true;
+    const shell = startUserscript({
+      dom: ui.dom,
+      state,
+      runExport: async () => (invalid ? { ok: false, reason: 'position-invalid' } : ok()),
+    });
+    const scan = createIframeScan(
+      () => ui.dom.iframeSrcs(),
+      (srcs) => {
+        void shell.rescan(srcs);
+      },
+    );
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    scan();
+    await flush();
+    scan();
+    await ui.click();
+    invalid = false;
+    scan();
+    ui.setSrcs([encoded]);
+    scan();
+    await flush();
+
+    expect(state.saved).toBe('POS-0001');
+    await ui.click();
+    expect(ui.downloads).toHaveLength(1);
   });
 
   it('accepts a Position from the current Calendar after an invalid one', async () => {
