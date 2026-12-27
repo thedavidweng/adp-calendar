@@ -122,6 +122,16 @@ describe('time zone override', () => {
     expect(await state.getPositionId()).toBeNull();
   });
 
+  it('passes Position revisions through the clear guard', async () => {
+    const gm = memoryGm();
+    const state = createGmState(gm);
+    const guarded = createPositionClearGuard(state);
+
+    const before = guarded.positionRevision?.();
+    await createGmState(gm).setPositionId('POS-0002');
+    expect(guarded.positionRevision?.()).toBe((before ?? 0) + 1);
+  });
+
   it('uses the browser zone until a non-blank override is stored', async () => {
     const gm = memoryGm();
     const state = createGmState(gm);

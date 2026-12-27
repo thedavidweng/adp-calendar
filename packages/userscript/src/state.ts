@@ -91,9 +91,11 @@ export function createGmState(gm: GmValueStore): GmState {
   };
 }
 
-export function createPositionClearGuard(state: StateStore): StateStore {
+export function createPositionClearGuard(
+  state: StateStore & { positionRevision?(): number },
+): StateStore & { positionRevision?(): number } {
   let readPositionId: string | null = null;
-  return {
+  const guarded: StateStore & { positionRevision?(): number } = {
     async getPositionId() {
       readPositionId = await state.getPositionId();
       return readPositionId;
@@ -107,6 +109,11 @@ export function createPositionClearGuard(state: StateStore): StateStore {
       }
     },
   };
+  if (state.positionRevision) {
+    const revision = state.positionRevision.bind(state);
+    guarded.positionRevision = () => revision();
+  }
+  return guarded;
 }
 
 export function registerTimeZoneMenu(deps: {
