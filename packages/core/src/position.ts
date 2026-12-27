@@ -14,6 +14,9 @@ function positionFromSrc(src: string): string | null {
   if (!src || (!src.includes('%') && !src.includes('TLM_POSID') && !src.includes('href'))) {
     return null;
   }
+  if (!src.includes('href') && !src.includes('%')) {
+    return clean(plainPositionValue(src));
+  }
   let url: URL;
   try {
     url = new URL(src, BASE);
@@ -33,6 +36,36 @@ function positionFromSrc(src: string): string | null {
     }
   }
   return clean(url.searchParams.get('TLM_POSID'));
+}
+
+function plainPositionValue(src: string): string | null {
+  const queryStart = src.indexOf('?');
+  if (queryStart < 0) {
+    return null;
+  }
+  const hashStart = src.indexOf('#');
+  if (hashStart >= 0 && hashStart < queryStart) {
+    return null;
+  }
+  const queryEnd = hashStart >= 0 ? hashStart : src.length;
+  let index = queryStart + 1;
+  while (index < queryEnd) {
+    let end = src.indexOf('&', index);
+    if (end < 0 || end > queryEnd) {
+      end = queryEnd;
+    }
+    if (src.startsWith('TLM_POSID', index)) {
+      if (end === index + 9) {
+        return '';
+      }
+      if (src.charCodeAt(index + 9) === 61) {
+        const value = src.slice(index + 10, end);
+        return value.includes('+') ? value.replaceAll('+', ' ') : value;
+      }
+    }
+    index = end + 1;
+  }
+  return null;
 }
 
 function clean(value: string | null): string | null {

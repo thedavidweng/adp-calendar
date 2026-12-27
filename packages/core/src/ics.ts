@@ -2,6 +2,7 @@ import { tzlib_get_ical_block } from 'timezones-ical-library';
 import { addDays, TWO_DIGIT } from './schedule-range.ts';
 import type { HolidayEvent, ShiftEvent } from './shifts.ts';
 
+const VTIMEZONE_CACHE_CAP = 64;
 const vtimezones = new Map<string, string>();
 
 export function shiftsToIcs(
@@ -19,15 +20,23 @@ export function shiftsToIcs(
   appendVtimezone(lines, timeZone);
   lines.push(foldLine(`TIMEZONE-ID:${timeZone}`), foldLine(`X-WR-TIMEZONE:${timeZone}`));
   const stamp = dtstamp();
+  const dtStartPrefix = `DTSTART;TZID=${timeZone}:`;
+  const dtEndPrefix = `DTEND;TZID=${timeZone}:`;
   for (const shift of shifts) {
-    const [start, end] = orderedEndpoints(shift.start, shift.end);
+    let start = compactDateTime(shift.start);
+    let end = compactDateTime(shift.end);
+    if (end < start) {
+      const orderedStart = start;
+      start = end;
+      end = orderedStart;
+    }
     lines.push(
       'BEGIN:VEVENT',
       foldLine(`UID:${shift.uid}`),
       'SEQUENCE:0',
       `DTSTAMP:${stamp}`,
-      foldLine(`DTSTART;TZID=${timeZone}:${start}`),
-      foldLine(`DTEND;TZID=${timeZone}:${end}`),
+      foldLine(dtStartPrefix + start),
+      foldLine(dtEndPrefix + end),
       foldLine(`SUMMARY:${escapeText(shift.title)}`),
     );
     if (shift.description) {
@@ -56,9 +65,7 @@ export function shiftsToIcs(
 }
 
 function appendVtimezone(lines: string[], timeZone: string): void {
-  for (const line of vtimezone(timeZone).split('\n')) {
-    lines.push(foldLine(line));
-  }
+  lines.push(vtimezone(timeZone));
 }
 
 function compactDateTime(value: string): string {
@@ -71,12 +78,6 @@ function compactDateTime(value: string): string {
     value.slice(14, 16) +
     value.slice(17, 19)
   );
-}
-
-function orderedEndpoints(startValue: string, endValue: string): [string, string] {
-  const start = compactDateTime(startValue);
-  const end = compactDateTime(endValue);
-  return end < start ? [end, start] : [start, end];
 }
 
 function compactDate(value: string): string {
@@ -137,6 +138,9 @@ function encodedCharBytes(value: string, index: number): number {
 }
 
 function foldLine(line: string): string {
+  if (line.length <= 18) {
+    return line;
+  }
   let totalBytes = 0;
   let needsFold = false;
   for (let index = 0; index < line.length; index += 1) {
@@ -155,28 +159,30 @@ function foldLine(line: string): string {
   }
 
   let folded = '';
+  let chunkStart = 0;
   let octets = 0;
   let capacity = 75;
   for (let index = 0; index < line.length; index += 1) {
     const size = encodedCharBytes(line, index);
     if (octets + size > capacity) {
-      folded += '\r\n ';
+      folded += line.slice(chunkStart, index) + '\r\n ';
+      chunkStart = index;
       octets = 0;
       capacity = 74;
     }
-    folded += line[index];
+    octets += size;
     if (size === 4) {
       index += 1;
-      folded += line[index];
     }
-    octets += size;
   }
-  return folded;
+  return folded + line.slice(chunkStart);
 }
 
 function vtimezone(timeZone: string): string {
   const cached = vtimezones.get(timeZone);
-  if (cached) {
+  if (cached !== undefined) {
+    vtimezones.delete(timeZone);
+    vtimezones.set(timeZone, cached);
     return cached;
   }
   const block = tzlib_get_ical_block(timeZone);
@@ -185,6 +191,13 @@ function vtimezone(timeZone: string): string {
     throw new Error(`No VTIMEZONE for ${timeZone}`);
   }
   const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
-  vtimezones.set(timeZone, normalized);
-  return normalized;
+  const folded = normalized.split('\n').map(foldLine).join('\r\n');
+  if (vtimezones.size >= VTIMEZONE_CACHE_CAP) {
+    const oldest = vtimezones.keys().next().value;
+    if (oldest !== undefined) {
+      vtimezones.delete(oldest);
+    }
+  }
+  vtimezones.set(timeZone, folded);
+  return folded;
 }

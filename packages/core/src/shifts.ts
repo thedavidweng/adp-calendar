@@ -24,11 +24,6 @@ export type ParseShiftsResult =
   | { ok: false; reason: 'adp-error'; description: string };
 
 interface ShiftDefinition {
-  templateName: string;
-  payCodeDesc: string;
-  departmentDesc: string;
-  workedJobDesc: string;
-  locationDesc: string;
   inTime: string;
   outTime: string;
   title: string;
@@ -53,11 +48,9 @@ export function parseShifts(body: unknown): ParseShiftsResult {
     }
     const definitions = new Map<string, ShiftDefinition>();
     for (const raw of detail.shiftDefinitions) {
-      const read = readDefinition(raw);
-      if (!read) {
+      if (!readDefinition(raw, definitions)) {
         return { ok: false, reason: 'shape-drift' };
       }
-      definitions.set(read.id, read.definition);
     }
     for (const assignment of detail.positionShiftAssignments) {
       if (!isRecord(assignment) || !Array.isArray(assignment.shifts)) {
@@ -74,81 +67,54 @@ export function parseShifts(body: unknown): ParseShiftsResult {
         seenShifts.add(shift.uid);
         shifts.push(shift);
       }
-      const holidayList = readHolidayList(assignment.holidays);
-      if (!holidayList) {
-        return { ok: false, reason: 'shape-drift' };
-      }
-      for (const holiday of holidayList) {
-        const key = `${holiday.date}\n${holiday.title}`;
-        if (seenHolidays.has(key)) {
-          continue;
+      if (assignment.holidays !== undefined) {
+        if (!Array.isArray(assignment.holidays)) {
+          return { ok: false, reason: 'shape-drift' };
         }
-        seenHolidays.add(key);
-        holidays.push({ ...holiday, uid: holidayUid(holiday.date, usedHolidayIds) });
+        for (const rawHoliday of assignment.holidays) {
+          if (
+            !isRecord(rawHoliday) ||
+            typeof rawHoliday.date !== 'string' ||
+            !isIsoDate(rawHoliday.date) ||
+            typeof rawHoliday.description !== 'string'
+          ) {
+            return { ok: false, reason: 'shape-drift' };
+          }
+          const date = rawHoliday.date;
+          const title = rawHoliday.description.trim() || 'Holiday';
+          const key = `${date}\n${title}`;
+          if (seenHolidays.has(key)) {
+            continue;
+          }
+          seenHolidays.add(key);
+          holidays.push({ title, date, uid: holidayUid(date, usedHolidayIds) });
+        }
       }
     }
   }
   return { ok: true, shifts, holidays };
 }
 
-function readDefinition(value: unknown): { id: string; definition: ShiftDefinition } | null {
+function readDefinition(value: unknown, definitions: Map<string, ShiftDefinition>): boolean {
   if (!isRecord(value) || typeof value.shiftReferenceId !== 'string' || value.shiftReferenceId.length === 0) {
-    return null;
+    return false;
   }
   if (typeof value.inTime !== 'string' || typeof value.outTime !== 'string' || !isHms(value.inTime) || !isHms(value.outTime)) {
-    return null;
+    return false;
   }
   const templateName = text(value.templateName);
   const payCodeDesc = text(value.payCodeDesc);
   const departmentDesc = text(value.departmentDesc);
   const workedJobDesc = text(value.workedJobDesc);
   const locationDesc = text(value.locationDesc);
-  return {
-    id: value.shiftReferenceId,
-    definition: {
-      inTime: value.inTime,
-      outTime: value.outTime,
-      templateName,
-      payCodeDesc,
-      departmentDesc,
-      workedJobDesc,
-      locationDesc,
-      title: templateName || payCodeDesc || 'Shift',
-      baseDescription: baseDescription(departmentDesc, workedJobDesc, locationDesc, payCodeDesc),
-      overnight: value.outTime <= value.inTime,
-    },
-  };
-}
-
-function readHolidayList(value: unknown): Array<{ title: string; date: string }> | null {
-  if (value === undefined) {
-    return [];
-  }
-  if (!Array.isArray(value)) {
-    return null;
-  }
-  const holidays: Array<{ title: string; date: string }> = [];
-  for (const raw of value) {
-    const holiday = readHoliday(raw);
-    if (!holiday) {
-      return null;
-    }
-    holidays.push(holiday);
-  }
-  return holidays;
-}
-
-function readHoliday(value: unknown): { title: string; date: string } | null {
-  if (!isRecord(value) || typeof value.date !== 'string' || !isIsoDate(value.date)) {
-    return null;
-  }
-  if (typeof value.description !== 'string') {
-    return null;
-  }
-  return {
-    title: value.description.trim() || 'Holiday',
-    date: value.date,
-  };
+  definitions.set(value.shiftReferenceId, {
+    inTime: value.inTime,
+    outTime: value.outTime,
+    title: templateName || payCodeDesc || 'Shift',
+    baseDescription: baseDescription(departmentDesc, workedJobDesc, locationDesc, payCodeDesc),
+    overnight: value.outTime <= value.inTime,
+  });
+  return true;
 }
 
 function holidayUid(date: string, used: Set<string>): string {
@@ -177,7 +143,7 @@ function readShift(value: unknown, definitions: Map<string, ShiftDefinition>): S
   if (typeof shiftDate !== 'string' || !isIsoDate(shiftDate)) {
     return null;
   }
-  if (typeof shiftEndDate !== 'string' || !isIsoDate(shiftEndDate)) {
+  if (typeof shiftEndDate !== 'string' || (shiftEndDate !== shiftDate && !isIsoDate(shiftEndDate))) {
     return null;
   }
   if (typeof shiftReferenceId !== 'string') {
@@ -225,20 +191,17 @@ function readShift(value: unknown, definitions: Map<string, ShiftDefinition>): S
 }
 
 function baseDescription(department: string, job: string, location: string, payCode: string): string | undefined {
-  const lines: string[] = [];
-  if (department) {
-    lines.push(`Department: ${department}`);
-  }
+  let description = department ? `Department: ${department}` : '';
   if (job) {
-    lines.push(`Job: ${job}`);
+    description += description ? `\nJob: ${job}` : `Job: ${job}`;
   }
   if (location) {
-    lines.push(`Location: ${location}`);
+    description += description ? `\nLocation: ${location}` : `Location: ${location}`;
   }
   if (payCode) {
-    lines.push(`Pay code: ${payCode}`);
+    description += description ? `\nPay code: ${payCode}` : `Pay code: ${payCode}`;
   }
-  return lines.length > 0 ? lines.join('\n') : undefined;
+  return description || undefined;
 }
 
 function shiftDescription(definition: ShiftDefinition | undefined, status: unknown): string | undefined {

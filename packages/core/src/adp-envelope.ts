@@ -10,15 +10,16 @@ export function unwrapMonthlyViewDetails(body: unknown): MonthlyViewEnvelope {
     return { ok: false, reason: 'shape-drift' };
   }
   const data = body.data;
+  const statusDescription = data.statusDescription;
   // err_nonTimeEmployee also names field positionId; that is an empty schedule, not an invalid Position.
-  if (data.statusDescription === 'err_nonTimeEmployee') {
+  if (statusDescription === 'err_nonTimeEmployee') {
     return { ok: false, reason: 'no-schedule' };
   }
   if (data.status === 'failure' || data.statusCode !== 200) {
     if (failureMentionsPosition(data)) {
       return { ok: false, reason: 'position-invalid' };
     }
-    const description = typeof data.statusDescription === 'string' ? data.statusDescription : '';
+    const description = typeof statusDescription === 'string' ? statusDescription : '';
     return { ok: false, reason: 'adp-error', description };
   }
   if (!Array.isArray(data.details)) {

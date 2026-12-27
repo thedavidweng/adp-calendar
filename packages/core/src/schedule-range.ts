@@ -42,6 +42,15 @@ export function scheduleWindow(now: Date, timeZone: string): { startDate: string
   };
 }
 
+export function scheduleWindowWithToday(now: Date, timeZone: string): { startDate: string; endDate: string; today: string } {
+  const { today, weekdayIndex } = zonedParts(now, timeZone);
+  return {
+    startDate: addDays(today, -weekdayIndex),
+    endDate: addDays(today, 90),
+    today,
+  };
+}
+
 function zonedFormatter(timeZone: string): Intl.DateTimeFormat {
   if (mruFormatter && timeZone === mruTimeZone) {
     return mruFormatter;
@@ -145,17 +154,40 @@ function padYear(year: number): string {
   return year >= 1000 && year <= 9999 ? String(year) : String(year).padStart(4, '0');
 }
 
+function daysInCivilMonth(year: number, month: number): number {
+  if (month === 2) {
+    return isLeapYear(year) ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+function isCivilDate(year: number, month: number, day: number): boolean {
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInCivilMonth(year, month);
+}
+
 export function addDays(isoDate: string, days: number): string {
   const packed = parseIsoDate(isoDate);
   if (packed < 0) {
     throw new Error(`Bad date ${isoDate}`);
   }
-  if (!Number.isFinite(days)) {
-    return 'NaN-NaN-NaN';
-  }
   let year = Math.floor(packed / 10000);
   let month = Math.floor(packed / 100) % 100;
   const day = packed % 100;
+  if ((days === 0 || days === 1) && isCivilDate(year, month, day)) {
+    if (days === 0) {
+      return isoDate;
+    }
+    if (day < daysInCivilMonth(year, month)) {
+      return `${padYear(year)}-${TWO_DIGIT[month]!}-${TWO_DIGIT[day + 1]!}`;
+    }
+    if (month < 12) {
+      return `${padYear(year)}-${TWO_DIGIT[month + 1]!}-01`;
+    }
+    return `${padYear(year + 1)}-01-01`;
+  }
+  if (!Number.isFinite(days)) {
+    return 'NaN-NaN-NaN';
+  }
   if (month < 1 || month > 12) {
     const zeroMonth = month - 1;
     const yearOffset = Math.floor(zeroMonth / 12);

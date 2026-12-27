@@ -51,7 +51,7 @@ export function addSeconds(date: string, time: string, seconds: number): { date:
   total -= dayOffset * 86400;
   return {
     date: addDays(date, dayOffset),
-    time: `${pad2(Math.floor(total / 3600))}:${pad2(Math.floor((total % 3600) / 60))}:${pad2(total % 60)}`,
+    time: `${TWO_DIGIT[Math.floor(total / 3600)]!}:${TWO_DIGIT[Math.floor((total % 3600) / 60)]!}:${TWO_DIGIT[total % 60]!}`,
   };
 }
 
