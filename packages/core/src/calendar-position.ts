@@ -34,12 +34,15 @@ function plainPfid(url: string, start: number): boolean | null {
       if (code === 37) {
         encoded = true;
       }
+      if (code <= 0x20 && (code === 9 || code === 10 || code === 13 || end === url.length - 1)) {
+        return null;
+      }
       end += 1;
     }
     if (encoded) {
       return null;
     }
-    if (url.startsWith('pfid=', index)) {
+    if (url.startsWith('pfid', index) && (end === index + 4 || url.charCodeAt(index + 4) === 61)) {
       return end > index + 5;
     }
     if (end >= url.length || url.charCodeAt(end) === 35) {
