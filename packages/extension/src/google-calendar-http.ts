@@ -97,16 +97,40 @@ export function readWhen(value: GoogleWhen, fallbackZone: string): ShiftCalendar
   return { dateTime: localDateTime(value.dateTime, timeZone), timeZone };
 }
 
+export function createRequestJson(
+  fetchImpl: typeof fetch,
+  accessToken: string,
+): (path: string, init?: RequestInit) => Promise<unknown> {
+  const authorization = `Bearer ${accessToken}`;
+  const authHeaders: Record<string, string> = { Authorization: authorization };
+  const jsonHeaders: Record<string, string> = { Authorization: authorization, 'Content-Type': 'application/json' };
+  return (path, init) => requestJsonWithHeaders(fetchImpl, path, init, authHeaders, jsonHeaders);
+}
+
 export async function requestJson(
   fetchImpl: typeof fetch,
   accessToken: string,
   path: string,
   init?: RequestInit,
 ): Promise<unknown> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
-  if (init?.body != null) {
-    headers['Content-Type'] = 'application/json';
-  }
+  const authorization = `Bearer ${accessToken}`;
+  return requestJsonWithHeaders(
+    fetchImpl,
+    path,
+    init,
+    { Authorization: authorization },
+    { Authorization: authorization, 'Content-Type': 'application/json' },
+  );
+}
+
+async function requestJsonWithHeaders(
+  fetchImpl: typeof fetch,
+  path: string,
+  init: RequestInit | undefined,
+  authHeaders: Record<string, string>,
+  jsonHeaders: Record<string, string>,
+): Promise<unknown> {
+  const headers = init?.body != null ? jsonHeaders : authHeaders;
   const response = await fetchImpl(
     `${API}${path}`,
     init ? { ...init, headers } : { headers },
@@ -122,6 +146,9 @@ export async function requestJson(
   }
   if (!response.ok) {
     throw new ShiftCalendarError('google-error');
+  }
+  if (response.status === 204) {
+    return null;
   }
   const text = await response.text();
   if (!text) {

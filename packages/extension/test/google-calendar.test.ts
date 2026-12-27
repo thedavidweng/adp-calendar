@@ -1,7 +1,7 @@
 import { SHIFT_CALENDAR_DESCRIPTION, SHIFT_CALENDAR_NAME, ShiftCalendarError } from '@adp-calendar/core';
 import { describe, expect, it } from 'vitest';
 import { createGoogleShiftCalendar } from '../src/google-calendar.ts';
-import { localDateTime } from '../src/google-calendar-time.ts';
+import { localDateTime, rfc3339At } from '../src/google-calendar-time.ts';
 
 const timeZone = 'America/Vancouver';
 
@@ -77,6 +77,51 @@ describe('Google Calendar time conversion', () => {
 
   it.each(['2026-10-05T17:00:00+99:99', 'not-a-date'])('rejects an invalid Google dateTime %s', (dateTime) => {
     expect(() => localDateTime(dateTime, timeZone)).toThrow(ShiftCalendarError);
+  });
+
+  it.each([
+    ['2026-10-06T00:00:00Z'],
+    ['2026-10-05T17:00:00-07:00'],
+    ['2026-10-06T03:00:00+03:00'],
+  ])('normalizes the same instant from Z, local, and foreign offsets (%s)', (dateTime) => {
+    expect(localDateTime(dateTime, timeZone)).toBe('2026-10-05T17:00:00');
+  });
+
+  it.each([
+    ['2026-03-08T09:59:59Z', '2026-03-08T01:59:59'],
+    ['2026-03-08T10:00:00Z', '2026-03-08T03:00:00'],
+    ['2026-03-15T10:00:00Z', '2026-03-15T03:00:00'],
+  ])('normalizes a spring-forward instant %s', (dateTime, expected) => {
+    expect(localDateTime(dateTime, timeZone)).toBe(expected);
+  });
+
+  it.each([
+    ['2026-11-01T08:59:59Z', '2026-11-01T01:59:59'],
+    ['2026-11-01T09:00:00Z', '2026-11-01T01:00:00'],
+    ['2026-11-08T10:00:00Z', '2026-11-08T02:00:00'],
+  ])('normalizes a fall-back instant %s', (dateTime, expected) => {
+    expect(localDateTime(dateTime, timeZone)).toBe(expected);
+  });
+
+  it.each([
+    ['Asia/Kathmandu', '2026-01-15T00:00:00Z', '2026-01-15T05:45:00'],
+    ['Asia/Kathmandu', '2026-01-15T05:45:00+05:45', '2026-01-15T05:45:00'],
+    ['Asia/Kathmandu', '2026-01-15T06:00:00+05:30', '2026-01-15T06:15:00'],
+    ['Australia/Adelaide', '2026-01-15T00:00:00Z', '2026-01-15T10:30:00'],
+    ['Australia/Adelaide', '2026-07-15T00:00:00Z', '2026-07-15T09:30:00'],
+  ])('normalizes %s with its exact UTC offset', (zone, dateTime, expected) => {
+    expect(localDateTime(dateTime, zone)).toBe(expected);
+  });
+
+  it.each([
+    ['2026-03-08', '01:59:59', timeZone, '2026-03-08T01:59:59-08:00'],
+    ['2026-03-08', '03:00:00', timeZone, '2026-03-08T03:00:00-07:00'],
+    ['2026-10-31', '23:30:00', timeZone, '2026-10-31T23:30:00-07:00'],
+    ['2026-11-01', '02:30:00', timeZone, '2026-11-01T02:30:00-08:00'],
+    ['2026-01-15', '05:45:00', 'Asia/Kathmandu', '2026-01-15T05:45:00+05:45'],
+    ['2026-01-15', '10:30:00', 'Australia/Adelaide', '2026-01-15T10:30:00+10:30'],
+  ])('writes %s %s in %s with the exact UTC offset', (date, time, zone, expected) => {
+    expect(rfc3339At(date, time, zone)).toBe(expected);
   });
 });
 

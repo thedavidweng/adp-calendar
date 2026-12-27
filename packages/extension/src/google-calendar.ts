@@ -6,13 +6,15 @@ import {
 } from '@adp-calendar/core';
 import { SHIFT_CALENDAR_DESCRIPTION, ShiftCalendarError } from '@adp-calendar/core/ports';
 import {
+  createRequestJson,
   readEvent,
-  requestJson,
   toPayload,
   type CalendarResource,
   type GoogleEventList,
 } from './google-calendar-http.ts';
 import { rfc3339At } from './google-calendar-time.ts';
+
+const CALENDAR_LIST_QUERY = new URLSearchParams({ minAccessRole: 'owner', showHidden: 'true', maxResults: '250' }).toString();
 
 export interface CalendarIdStore {
   load(): Promise<string | null>;
@@ -25,6 +27,16 @@ export function createGoogleShiftCalendar(
   accessToken: string,
   calendarIds: CalendarIdStore,
 ): ShiftCalendar {
+  const request = createRequestJson(fetchImpl, accessToken);
+  let lastCalendarId: string | undefined;
+  let lastEventsPath = '';
+  const eventsPath = (calendarId: string): string => {
+    if (calendarId !== lastCalendarId) {
+      lastCalendarId = calendarId;
+      lastEventsPath = `/calendars/${encodeURIComponent(calendarId)}/events`;
+    }
+    return lastEventsPath;
+  };
   return {
     async findByName(name) {
       const rememberedId = await calendarIds.load();
@@ -33,9 +45,8 @@ export function createGoogleShiftCalendar(
         let bestId: string | undefined;
         let pageToken: string | undefined;
         do {
-          const params = new URLSearchParams({ minAccessRole: 'owner', showHidden: 'true', maxResults: '250' });
-          if (pageToken) params.set('pageToken', pageToken);
-          const body = await requestJson(fetchImpl, accessToken, `/users/me/calendarList?${params}`) as {
+          const query = pageToken ? `${CALENDAR_LIST_QUERY}&pageToken=${encodeURIComponent(pageToken)}` : CALENDAR_LIST_QUERY;
+          const body = await request(`/users/me/calendarList?${query}`) as {
             items?: CalendarResource[];
             nextPageToken?: string;
           };
@@ -51,9 +62,7 @@ export function createGoogleShiftCalendar(
       }
       let body: CalendarResource;
       try {
-        body = (await requestJson(
-          fetchImpl,
-          accessToken,
+        body = (await request(
           `/calendars/${encodeURIComponent(calendarId)}`,
         )) as CalendarResource;
       } catch (error) {
@@ -68,7 +77,7 @@ export function createGoogleShiftCalendar(
       return record(calendarId, body.summary ?? name, body.description ?? '', body.timeZone ?? '');
     },
     async create(calendar) {
-      const body = (await requestJson(fetchImpl, accessToken, '/calendars', {
+      const body = (await request('/calendars', {
         method: 'POST',
         body: JSON.stringify({
           summary: calendar.name,
@@ -84,7 +93,6 @@ export function createGoogleShiftCalendar(
     },
     async list(calendarId, range) {
       const events: ListedShiftCalendarEvent[] = [];
-      const encodedId = encodeURIComponent(calendarId);
       const timeMin = rfc3339At(range.startDate, '00:00:00', range.timeZone);
       const timeMax = rfc3339At(addDays(range.endDate, 1), '00:00:00', range.timeZone);
       const staticQuery = new URLSearchParams({
@@ -95,13 +103,12 @@ export function createGoogleShiftCalendar(
         timeMin,
         timeMax,
       }).toString();
+      const baseEventsPath = eventsPath(calendarId);
       let pageToken: string | undefined;
       do {
         const query = pageToken ? `${staticQuery}&pageToken=${encodeURIComponent(pageToken)}` : staticQuery;
-        const body = (await requestJson(
-          fetchImpl,
-          accessToken,
-          `${eventsPath(encodedId)}?${query}`,
+        const body = (await request(
+          `${baseEventsPath}?${query}`,
         )) as GoogleEventList;
         for (const item of body.items ?? []) {
           events.push(readEvent(item, range.timeZone));
@@ -111,18 +118,14 @@ export function createGoogleShiftCalendar(
       return events;
     },
     async insert(calendarId, event) {
-      const encodedId = encodeURIComponent(calendarId);
-      await requestJson(fetchImpl, accessToken, eventsPath(encodedId), {
+      await request(eventsPath(calendarId), {
         method: 'POST',
         body: JSON.stringify(toPayload(event, 'insert')),
       });
     },
     async update(calendarId, event) {
-      const encodedId = encodeURIComponent(calendarId);
-      await requestJson(
-        fetchImpl,
-        accessToken,
-        `${eventsPath(encodedId)}/${encodeURIComponent(event.id)}`,
+      await request(
+        `${eventsPath(calendarId)}/${encodeURIComponent(event.id)}`,
         {
           method: 'PUT',
           body: JSON.stringify(toPayload(event, 'update')),
@@ -130,19 +133,12 @@ export function createGoogleShiftCalendar(
       );
     },
     async delete(calendarId, eventId) {
-      const encodedId = encodeURIComponent(calendarId);
-      await requestJson(
-        fetchImpl,
-        accessToken,
-        `${eventsPath(encodedId)}/${encodeURIComponent(eventId)}`,
+      await request(
+        `${eventsPath(calendarId)}/${encodeURIComponent(eventId)}`,
         { method: 'DELETE' },
       );
     },
   };
-}
-
-function eventsPath(encodedCalendarId: string): string {
-  return `/calendars/${encodedCalendarId}/events`;
 }
 
 function record(id: string, name: string, description: string, timeZone: string): ShiftCalendarRecord {
