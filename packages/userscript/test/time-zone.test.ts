@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createGmState, createPositionClearGuard, registerTimeZoneMenu, TIME_ZONE_KEY, type GmStateMessage } from '../src/state.ts';
+import { createGmState, createPositionClearGuard, registerTimeZoneMenu, TIME_ZONE_KEY } from '../src/state.ts';
 
 function memoryGm() {
   const values = new Map<string, unknown>();
+  const listeners = new Map<string, Set<(value: unknown) => void>>();
   return {
     values,
     gets: 0,
@@ -14,28 +15,14 @@ function memoryGm() {
     async setValue(key: string, value: unknown) {
       this.sets += 1;
       values.set(key, value);
+      for (const listener of listeners.get(key) ?? []) {
+        listener(value);
+      }
     },
-  };
-}
-
-function memorySyncHub() {
-  const endpoints: Array<{ listener?: (message: GmStateMessage) => void }> = [];
-  return {
-    create() {
-      const endpoint: { listener?: (message: GmStateMessage) => void } = {};
-      endpoints.push(endpoint);
-      return {
-        send(message: GmStateMessage) {
-          for (const other of endpoints) {
-            if (other !== endpoint) {
-              other.listener?.(message);
-            }
-          }
-        },
-        listen(listener: (message: GmStateMessage) => void) {
-          endpoint.listener = listener;
-        },
-      };
+    addValueChangeListener(key: string, listener: (value: unknown) => void) {
+      const keyListeners = listeners.get(key) ?? new Set<(value: unknown) => void>();
+      keyListeners.add(listener);
+      listeners.set(key, keyListeners);
     },
   };
 }
@@ -75,9 +62,8 @@ describe('time zone override', () => {
 
   it('syncs cached values across state instances', async () => {
     const gm = memoryGm();
-    const hub = memorySyncHub();
-    const first = createGmState(gm, hub.create());
-    const second = createGmState(gm, hub.create());
+    const first = createGmState(gm);
+    const second = createGmState(gm);
 
     expect(await first.getPositionId()).toBeNull();
     expect(await first.getTimeZone('America/Vancouver')).toBe('America/Vancouver');
@@ -88,34 +74,30 @@ describe('time zone override', () => {
 
     expect(await first.getPositionId()).toBe('POS-0002');
     expect(await first.getTimeZone('America/Vancouver')).toBe('America/Toronto');
-    expect(gm.gets).toBe(4);
+    expect(gm.gets).toBe(2);
 
     await second.clearPositionId();
     expect(await first.getPositionId()).toBeNull();
-    expect(gm.gets).toBe(5);
+    expect(gm.gets).toBe(2);
   });
 
-  it('rereads a value invalidated during the first storage read', async () => {
-    const values = new Map<string, unknown>([['positionId', 'POS-OLD']]);
+  it('keeps a listener update that arrives during the first storage read', async () => {
+    const gm = memoryGm();
+    gm.values.set('positionId', 'POS-OLD');
+    const firstGet = gm.getValue;
     let releaseRead: (value: unknown) => void = () => undefined;
     let firstRead = true;
-    const gm = {
-      async getValue(key: string) {
-        if (key === 'positionId' && firstRead) {
-          firstRead = false;
-          return new Promise((resolve) => {
-            releaseRead = resolve;
-          });
-        }
-        return values.get(key) ?? null;
-      },
-      async setValue(key: string, value: unknown) {
-        values.set(key, value);
-      },
+    gm.getValue = async (key: string) => {
+      if (key === 'positionId' && firstRead) {
+        firstRead = false;
+        return new Promise((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      return firstGet.call(gm, key);
     };
-    const hub = memorySyncHub();
-    const first = createGmState(gm, hub.create());
-    const second = createGmState(gm, hub.create());
+    const first = createGmState(gm);
+    const second = createGmState(gm);
 
     const read = first.getPositionId();
     await second.setPositionId('POS-NEW');

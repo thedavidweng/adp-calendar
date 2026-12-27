@@ -1,10 +1,10 @@
 import { calendarPositionRequest, captureCalendarPosition, createPageAdpSource, exportSchedule } from '@adp-calendar/core';
-import { GM_getValue, GM_registerMenuCommand, GM_setValue, unsafeWindow } from 'vite-plugin-monkey/dist/client';
+import { GM_addValueChangeListener, GM_getValue, GM_registerMenuCommand, GM_setValue, unsafeWindow } from 'vite-plugin-monkey/dist/client';
 import { createIframeScan, downloadText, iframeSrcs, mountPanel } from './dom.ts';
 import { t } from './i18n.ts';
 import { readPageResponse } from './page-fetch.ts';
 import { startUserscript } from './shell.ts';
-import { TIME_ZONE_KEY, createGmState, createGmStateSync, createPositionClearGuard, registerTimeZoneMenu } from './state.ts';
+import { TIME_ZONE_KEY, createGmState, createPositionClearGuard, registerTimeZoneMenu } from './state.ts';
 
 const state = createGmState(
   {
@@ -12,8 +12,12 @@ const state = createGmState(
     setValue: (key, value) => {
       GM_setValue(key, value);
     },
+    addValueChangeListener: (key, listener) => {
+      GM_addValueChangeListener(key, (_name, _oldValue, newValue) => {
+        listener(newValue);
+      });
+    },
   },
-  createGmStateSync(),
 );
 
 function browserTimeZone(): string {

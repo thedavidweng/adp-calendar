@@ -3,20 +3,10 @@ import type { StateStore } from '@adp-calendar/core';
 export const POSITION_KEY = 'positionId';
 export const TIME_ZONE_KEY = 'timeZone';
 
-const STATE_CHANNEL = 'adp-calendar-gm-state';
-
 export interface GmValueStore {
   getValue(key: string): unknown | Promise<unknown>;
   setValue(key: string, value: unknown): void | Promise<void>;
-}
-
-export interface GmStateMessage {
-  key: typeof POSITION_KEY | typeof TIME_ZONE_KEY;
-}
-
-export interface GmStateSync {
-  send(message: GmStateMessage): void;
-  listen(listener: (message: GmStateMessage) => void): void;
+  addValueChangeListener?(key: string, listener: (value: unknown) => void): unknown;
 }
 
 export interface GmState extends StateStore {
@@ -33,38 +23,7 @@ export function configuredTimeZone(stored: unknown, browserZone: string): string
   return trimmed.length > 0 ? trimmed : browserZone;
 }
 
-function isGmStateMessage(value: unknown): value is GmStateMessage {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const key = (value as { key?: unknown }).key;
-  return key === POSITION_KEY || key === TIME_ZONE_KEY;
-}
-
-export function createGmStateSync(): GmStateSync | null {
-  if (typeof BroadcastChannel === 'undefined') {
-    return null;
-  }
-  try {
-    const channel = new BroadcastChannel(STATE_CHANNEL);
-    return {
-      send(message) {
-        channel.postMessage(message);
-      },
-      listen(listener) {
-        channel.addEventListener('message', (event) => {
-          if (isGmStateMessage(event.data)) {
-            listener(event.data);
-          }
-        });
-      },
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function createGmState(gm: GmValueStore, sync: GmStateSync | null = null): GmState {
+export function createGmState(gm: GmValueStore): GmState {
   let positionCached = false;
   let cachedPositionId: string | null = null;
   let positionRevision = 0;
@@ -76,20 +35,21 @@ export function createGmState(gm: GmValueStore, sync: GmStateSync | null = null)
     cachedPositionId = typeof value === 'string' && value.length > 0 ? value : null;
     positionCached = true;
   };
+  const updatePosition = (value: unknown): void => {
+    cachePosition(value);
+    positionRevision += 1;
+  };
   const cacheTimeZone = (value: unknown): void => {
     cachedTimeZone = value;
     timeZoneCached = true;
   };
+  const updateTimeZone = (value: unknown): void => {
+    cacheTimeZone(value);
+    timeZoneRevision += 1;
+  };
 
-  sync?.listen((message) => {
-    if (message.key === POSITION_KEY) {
-      positionCached = false;
-      positionRevision += 1;
-    } else {
-      timeZoneCached = false;
-      timeZoneRevision += 1;
-    }
-  });
+  gm.addValueChangeListener?.(POSITION_KEY, updatePosition);
+  gm.addValueChangeListener?.(TIME_ZONE_KEY, updateTimeZone);
 
   return {
     positionRevision() {
@@ -107,15 +67,11 @@ export function createGmState(gm: GmValueStore, sync: GmStateSync | null = null)
     },
     async setPositionId(positionId) {
       await gm.setValue(POSITION_KEY, positionId);
-      cachePosition(positionId);
-      positionRevision += 1;
-      sync?.send({ key: POSITION_KEY });
+      updatePosition(positionId);
     },
     async clearPositionId() {
       await gm.setValue(POSITION_KEY, null);
-      cachePosition(null);
-      positionRevision += 1;
-      sync?.send({ key: POSITION_KEY });
+      updatePosition(null);
     },
     async getTimeZone(browserZone) {
       while (!timeZoneCached) {
@@ -130,9 +86,7 @@ export function createGmState(gm: GmValueStore, sync: GmStateSync | null = null)
     async setTimeZone(timeZone) {
       const trimmed = timeZone.trim();
       await gm.setValue(TIME_ZONE_KEY, trimmed);
-      cacheTimeZone(trimmed);
-      timeZoneRevision += 1;
-      sync?.send({ key: TIME_ZONE_KEY });
+      updateTimeZone(trimmed);
     },
   };
 }
