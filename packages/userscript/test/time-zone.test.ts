@@ -5,16 +5,52 @@ function memoryGm() {
   const values = new Map<string, unknown>();
   return {
     values,
+    gets: 0,
+    sets: 0,
     async getValue(key: string) {
+      this.gets += 1;
       return values.has(key) ? values.get(key) : null;
     },
     async setValue(key: string, value: unknown) {
+      this.sets += 1;
       values.set(key, value);
     },
   };
 }
 
 describe('time zone override', () => {
+  it('caches Position and time zone reads after the first access', async () => {
+    const gm = memoryGm();
+    const state = createGmState(gm);
+
+    expect(await state.getPositionId()).toBeNull();
+    expect(await state.getPositionId()).toBeNull();
+    expect(gm.gets).toBe(1);
+
+    expect(await state.getTimeZone('America/Vancouver')).toBe('America/Vancouver');
+    expect(await state.getTimeZone('America/Vancouver')).toBe('America/Vancouver');
+    expect(gm.gets).toBe(2);
+
+    await state.setPositionId('POS-0001');
+    expect(await state.getPositionId()).toBe('POS-0001');
+    await state.clearPositionId();
+    expect(await state.getPositionId()).toBeNull();
+    await state.setTimeZone('America/Toronto');
+    expect(await state.getTimeZone('America/Vancouver')).toBe('America/Toronto');
+    expect(gm.gets).toBe(2);
+  });
+
+  it('treats writes as cached values without rereading storage', async () => {
+    const gm = memoryGm();
+    const state = createGmState(gm);
+
+    await state.setPositionId('POS-0001');
+    await state.setTimeZone('America/Toronto');
+    expect(await state.getPositionId()).toBe('POS-0001');
+    expect(await state.getTimeZone('America/Vancouver')).toBe('America/Toronto');
+    expect(gm.gets).toBe(0);
+  });
+
   it('uses the browser zone until a non-blank override is stored', async () => {
     const gm = memoryGm();
     const state = createGmState(gm);

@@ -26,10 +26,34 @@ export interface ShellDom {
 }
 
 export interface UserscriptShell {
-  rescan(): Promise<void>;
+  rescan(srcs?: readonly string[]): Promise<void>;
   /** Called after the current ADP Calendar revealed a Position, which counts as reopening Calendar. */
   positionObserved(): Promise<void>;
   exportNow(): Promise<void>;
+}
+
+function sameLink(left: PanelMessage['link'], right: PanelMessage['link']): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return left.href === right.href && left.label === right.label;
+}
+
+function sameMessage(left: PanelMessage | null, right: PanelMessage | null): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return left.text === right.text && left.tone === right.tone && sameLink(left.link, right.link);
+}
+
+function samePanelView(left: PanelView | null, right: PanelView): boolean {
+  return left !== null && left.label === right.label && left.busy === right.busy && sameMessage(left.message, right.message);
 }
 
 export function startUserscript(deps: {
@@ -42,19 +66,27 @@ export function startUserscript(deps: {
   let message: PanelMessage | null = null;
   let rejectedPositionId: string | null = null;
   let sawScheduleLeave = false;
+  let lastSavedPositionId: string | null = null;
+  let lastRendered: PanelView | null = null;
 
   function view(): PanelView {
     return { label: busy ? t('exporting') : t('exportButton'), busy, message };
   }
 
   function render(): void {
+    const next = view();
     if (!panel) {
-      panel = deps.dom.mountPanel(view(), () => {
+      panel = deps.dom.mountPanel(next, () => {
         void exportNow();
       });
+      lastRendered = next;
       return;
     }
-    panel.render(view());
+    if (samePanelView(lastRendered, next)) {
+      return;
+    }
+    panel.render(next);
+    lastRendered = next;
   }
 
   function show(next: PanelMessage | null): void {
@@ -92,6 +124,7 @@ export function startUserscript(deps: {
           rejectedPositionId = attemptedPositionId;
           sawScheduleLeave = false;
           await deps.state.clearPositionId();
+          lastSavedPositionId = null;
           show({ text: t('openCalendarAgain'), tone: 'error' });
           return;
         case 'shape-drift':
@@ -114,8 +147,8 @@ export function startUserscript(deps: {
     }
   }
 
-  async function rescan(): Promise<void> {
-    const found = readPositionId(deps.dom.iframeSrcs());
+  async function rescan(srcs?: readonly string[]): Promise<void> {
+    const found = readPositionId(srcs ?? deps.dom.iframeSrcs());
     let changed = false;
     if (rejectedPositionId) {
       if (!found) {
@@ -134,9 +167,13 @@ export function startUserscript(deps: {
   }
 
   async function savePosition(positionId: string): Promise<void> {
+    if (lastSavedPositionId === positionId) {
+      return;
+    }
     if ((await deps.state.getPositionId()) !== positionId) {
       await deps.state.setPositionId(positionId);
     }
+    lastSavedPositionId = positionId;
   }
 
   /** Returns whether a stale "open Calendar" hint was cleared. */

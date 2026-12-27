@@ -1,6 +1,6 @@
 import { calendarPositionRequest, captureCalendarPosition, createPageAdpSource, exportSchedule } from '@adp-calendar/core';
 import { GM_getValue, GM_registerMenuCommand, GM_setValue, unsafeWindow } from 'vite-plugin-monkey/dist/client';
-import { downloadText, iframeSrcs, mountPanel } from './dom.ts';
+import { createIframeScan, downloadText, iframeSrcs, mountPanel } from './dom.ts';
 import { t } from './i18n.ts';
 import { readPageResponse } from './page-fetch.ts';
 import { startUserscript } from './shell.ts';
@@ -51,20 +51,22 @@ registerTimeZoneMenu({
   browserZone: browserTimeZone,
 });
 
-let lastSrcs: string | null = null;
-const scan = () => {
-  const srcs = iframeSrcs(document).join('\u001f');
-  if (srcs !== '' && srcs === lastSrcs) {
-    return;
-  }
-  lastSrcs = srcs;
-  void ui.rescan();
-};
+const scan = createIframeScan(
+  () => iframeSrcs(document),
+  (srcs) => {
+    void ui.rescan(srcs);
+  },
+);
 scan();
 
 let rescanQueued = false;
-const observer = new MutationObserver(() => {
-  if (rescanQueued) {
+const observer = new MutationObserver((records) => {
+  const scheduleRelevant = records.some(
+    (record) =>
+      record.type === 'childList' ||
+      (record.attributeName === 'src' && record.target instanceof Element && record.target.tagName === 'IFRAME'),
+  );
+  if (!scheduleRelevant || rescanQueued) {
     return;
   }
   rescanQueued = true;

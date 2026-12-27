@@ -22,22 +22,41 @@ export function configuredTimeZone(stored: unknown, browserZone: string): string
 }
 
 export function createGmState(gm: GmValueStore): GmState {
+  let positionCached = false;
+  let cachedPositionId: string | null = null;
+  let timeZoneCached = false;
+  let cachedTimeZone: unknown = null;
   return {
     async getPositionId() {
-      const value = await gm.getValue(POSITION_KEY);
-      return typeof value === 'string' && value.length > 0 ? value : null;
+      if (!positionCached) {
+        const value = await gm.getValue(POSITION_KEY);
+        cachedPositionId = typeof value === 'string' && value.length > 0 ? value : null;
+        positionCached = true;
+      }
+      return cachedPositionId;
     },
     async setPositionId(positionId) {
       await gm.setValue(POSITION_KEY, positionId);
+      cachedPositionId = positionId;
+      positionCached = true;
     },
     async clearPositionId() {
       await gm.setValue(POSITION_KEY, null);
+      cachedPositionId = null;
+      positionCached = true;
     },
     async getTimeZone(browserZone) {
-      return configuredTimeZone(await gm.getValue(TIME_ZONE_KEY), browserZone);
+      if (!timeZoneCached) {
+        cachedTimeZone = await gm.getValue(TIME_ZONE_KEY);
+        timeZoneCached = true;
+      }
+      return configuredTimeZone(cachedTimeZone, browserZone);
     },
     async setTimeZone(timeZone) {
-      await gm.setValue(TIME_ZONE_KEY, timeZone.trim());
+      const trimmed = timeZone.trim();
+      await gm.setValue(TIME_ZONE_KEY, trimmed);
+      cachedTimeZone = trimmed;
+      timeZoneCached = true;
     },
   };
 }
