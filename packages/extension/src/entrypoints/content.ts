@@ -4,7 +4,7 @@ import { extensionStorage } from '../browser/extension-storage.ts';
 import { capturePosition } from '../capture-position.ts';
 import { calendarPositionRequest, captureCalendarPosition } from '@adp-calendar/core/calendar-position';
 import { readPositionId } from '@adp-calendar/core/position';
-import { createStoredState } from '../storage.ts';
+import { createStoredState, POSITION_KEY } from '../storage.ts';
 import { PAGE_LOAD_MESSAGE } from '../sync-trigger.ts';
 
 export default defineContentScript({
@@ -15,6 +15,15 @@ export default defineContentScript({
     const state = createStoredState(extensionStorage());
     let lastSrcs: string | null = null;
     let lastCapturedPosition: string | null = null;
+    browser.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local') {
+        return;
+      }
+      const change = changes[POSITION_KEY];
+      if (change && change.newValue !== lastCapturedPosition) {
+        lastCapturedPosition = null;
+      }
+    });
     const scan = () => {
       const frames = document.getElementsByTagName('iframe');
       const srcs: string[] = [];
