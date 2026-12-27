@@ -501,6 +501,22 @@ describe('userscript Export panel', () => {
     expect(ui.downloads).toEqual([]);
   });
 
+  it('does not clear a newer Position after rejecting the old one', async () => {
+    const state = memoryState('POS-OLD');
+    const shell = startUserscript({
+      dom: fakeDom([]).dom,
+      state,
+      runExport: async () => {
+        await state.setPositionId('POS-NEW');
+        return { ok: false, reason: 'position-invalid' };
+      },
+    });
+
+    await shell.exportNow();
+
+    expect(state.saved).toBe('POS-NEW');
+  });
+
   it('accepts the same invalid Position when Calendar opens on a page that had no iframe', async () => {
     const state = memoryState('POS-0001');
     const ui = fakeDom([]);

@@ -141,7 +141,9 @@ export function startUserscript(deps: {
         case 'position-invalid':
           rejectedPositionId = attemptedPositionId;
           sawScheduleLeave = !readPositionId(deps.dom.iframeSrcs());
-          await deps.state.clearPositionId();
+          if ((await deps.state.getPositionId()) === attemptedPositionId) {
+            await deps.state.clearPositionId();
+          }
           lastSavedPositionId = null;
           lastPositionRevision = statePositionRevision();
           show({ text: t('openCalendarAgain'), tone: 'error' });
