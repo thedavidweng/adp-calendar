@@ -416,7 +416,7 @@ describe('userscript Export panel', () => {
 
   it('clears an invalid Position and waits for Calendar to be opened again', async () => {
     const state = memoryState('POS-0001');
-    const ui = fakeDom([]);
+    const ui = fakeDom([encoded]);
     let exports = 0;
     const shell = startUserscript({
       dom: ui.dom,
@@ -454,6 +454,38 @@ describe('userscript Export panel', () => {
     expect(state.saved).toBeNull();
     expect(exports).toBe(2);
     expect(ui.downloads).toEqual([]);
+  });
+
+  it('accepts the same invalid Position when Calendar opens on a page that had no iframe', async () => {
+    const state = memoryState('POS-0001');
+    const ui = fakeDom([]);
+    let invalid = true;
+    const shell = startUserscript({
+      dom: ui.dom,
+      state,
+      runExport: async () => (invalid ? { ok: false, reason: 'position-invalid' } : ok()),
+    });
+    const scan = createIframeScan(
+      () => ui.dom.iframeSrcs(),
+      (srcs) => {
+        void shell.rescan(srcs);
+      },
+    );
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    scan();
+    await flush();
+    scan();
+    await ui.click();
+    invalid = false;
+    scan();
+    ui.setSrcs([encoded]);
+    scan();
+    await flush();
+
+    expect(state.saved).toBe('POS-0001');
+    await ui.click();
+    expect(ui.downloads).toHaveLength(1);
   });
 
   it('accepts a Position from the current Calendar after an invalid one', async () => {

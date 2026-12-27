@@ -122,7 +122,7 @@ export function startUserscript(deps: {
           return;
         case 'position-invalid':
           rejectedPositionId = attemptedPositionId;
-          sawScheduleLeave = false;
+          sawScheduleLeave = !readPositionId(deps.dom.iframeSrcs());
           await deps.state.clearPositionId();
           lastSavedPositionId = null;
           show({ text: t('openCalendarAgain'), tone: 'error' });
