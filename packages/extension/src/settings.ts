@@ -23,6 +23,16 @@ export interface OnboardingProgress {
   syncTimeZone: string;
 }
 
+export const ONBOARDING_STORAGE_KEYS = [
+  POSITION_KEY,
+  TIME_ZONE_KEY,
+  LAST_SUCCESS_AT_KEY,
+  LAST_SUCCESS_SUMMARY_KEY,
+  GOOGLE_ACCESS_TOKEN_KEY,
+  GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
+  GOOGLE_EMAIL_KEY,
+] as const;
+
 const ianaTimeZoneCache = new Map<string, boolean>();
 
 export function isIanaTimeZone(value: string): boolean {
@@ -73,15 +83,7 @@ export async function saveTimeZone(storage: KeyValueStorage, value: string): Pro
 }
 
 export async function readOnboardingProgress(storage: KeyValueStorage, browserZone: string): Promise<OnboardingProgress> {
-  const items = await storage.get([
-    POSITION_KEY,
-    TIME_ZONE_KEY,
-    LAST_SUCCESS_AT_KEY,
-    LAST_SUCCESS_SUMMARY_KEY,
-    GOOGLE_ACCESS_TOKEN_KEY,
-    GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
-    GOOGLE_EMAIL_KEY,
-  ]);
+  const items = await storage.get(ONBOARDING_STORAGE_KEYS);
   const positionId = items[POSITION_KEY];
   const override = items[TIME_ZONE_KEY];
   const accessToken = items[GOOGLE_ACCESS_TOKEN_KEY];

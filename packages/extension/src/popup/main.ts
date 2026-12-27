@@ -1,6 +1,12 @@
 import { browser } from 'wxt/browser';
 import { createPageAdpSource, extensionStorage } from '../browser/extension-storage.ts';
-import { exportShowsReportIssue, exportStatusText, runExtensionExport, type ExportMessageKey } from '../export-ics.ts';
+import {
+  createExportSnapshotStorage,
+  exportShowsReportIssue,
+  exportStatusText,
+  runExtensionExport,
+  type ExportMessageKey,
+} from '../export-ics.ts';
 import { timeZoneForSync } from '../settings.ts';
 import { createStoredState, createSyncHistory } from '../storage.ts';
 import {
@@ -34,14 +40,17 @@ if (
   throw new Error('Sync popup is missing its controls');
 }
 
-const history = createSyncHistory(extensionStorage());
+const storage = extensionStorage();
+const history = createSyncHistory(storage);
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 function translate(key: MessageKey | ExportMessageKey, substitution?: string | string[]): string {
   return substitution === undefined ? browser.i18n.getMessage(key) : browser.i18n.getMessage(key, substitution);
 }
 
 function formatWhen(at: string): string {
-  return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return dateTimeFormat.format(new Date(at));
 }
 
 const showLastSuccess = async (): Promise<void> => {
@@ -73,17 +82,25 @@ exportButton.textContent = translate('exportIcs');
 exportButton.addEventListener('click', () => {
   exportButton.disabled = true;
   exportButton.textContent = translate('exporting');
-  const storage = extensionStorage();
-  void runExtensionExport({
-    adp: createPageAdpSource(),
-    state: createStoredState(storage),
-    now: () => new Date(),
-    timeZone: () => timeZoneForSync(storage, Intl.DateTimeFormat().resolvedOptions().timeZone),
-  })
-    .then((result) => {
-      if (result.ok) downloadText(result.filename, result.ics);
-      showStatus(exportStatusText(result, translate), exportShowsReportIssue(result));
-    })
+  void createExportSnapshotStorage(storage)
+    .then((snapshot) =>
+      runExtensionExport({
+        adp: createPageAdpSource(),
+        state: createStoredState(snapshot),
+        now: () => new Date(),
+        timeZone: () => timeZoneForSync(snapshot, browserTimeZone),
+      }),
+    )
+    .then(
+      (result) => {
+        if (result.ok) downloadText(result.filename, result.ics);
+        showStatus(exportStatusText(result, translate), exportShowsReportIssue(result));
+      },
+      () => {
+        const result = { ok: false as const, reason: 'export-failed' as const };
+        showStatus(exportStatusText(result, translate), exportShowsReportIssue(result));
+      },
+    )
     .finally(() => {
       exportButton.disabled = false;
       exportButton.textContent = translate('exportIcs');

@@ -3,6 +3,7 @@ import { extensionStorage } from '../browser/extension-storage.ts';
 import { CONNECT_GOOGLE_MESSAGE, SIGN_OUT_GOOGLE_MESSAGE, onboardingStep, type OnboardingMessageKey, type OnboardingStep } from '../onboarding.ts';
 import { ADP_MY_SCHEDULE_URL } from '../reauth.ts';
 import {
+  ONBOARDING_STORAGE_KEYS,
   disconnectExtension,
   readOnboardingProgress,
   revokeGoogleAccessToken,
@@ -33,6 +34,8 @@ const disconnectButton = required('#disconnect', HTMLButtonElement);
 const disconnectStatus = required('#disconnect-status', HTMLElement);
 
 const storage = extensionStorage();
+const stepItems = [...document.querySelectorAll<HTMLElement>('#steps > li')];
+const onboardingKeys = new Set<string>(ONBOARDING_STORAGE_KEYS);
 let timeZoneDirty = false;
 
 function translate(key: OnboardingMessageKey | MessageKey, substitution?: string | string[]): string {
@@ -164,7 +167,7 @@ disconnectButton.addEventListener('click', () => {
   disconnectButton.disabled = true;
   void disconnectExtension({
     async loadToken() {
-      return (await createTokenStore(extensionStorage()).load())?.accessToken ?? null;
+      return (await createTokenStore(storage).load())?.accessToken ?? null;
     },
     revoke(token) {
       return revokeGoogleAccessToken(fetch, token);
@@ -187,8 +190,13 @@ disconnectButton.addEventListener('click', () => {
     });
 });
 
-browser.storage.onChanged.addListener(() => {
-  void refresh();
+browser.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local') {
+    return;
+  }
+  if (Object.keys(changes).some((key) => onboardingKeys.has(key))) {
+    void refresh();
+  }
 });
 
 void refresh();
@@ -206,7 +214,7 @@ function render(step: OnboardingStep, progress: OnboardingProgress): void {
     google: googleConfirmed,
     'first-sync': progress.firstSyncDone,
   };
-  for (const item of document.querySelectorAll<HTMLElement>('#steps > li')) {
+  for (const item of stepItems) {
     const current = item.dataset.step === step;
     item.classList.toggle('current', current);
     item.classList.toggle('complete', complete[item.dataset.step ?? ''] === true);

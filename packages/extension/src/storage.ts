@@ -18,6 +18,43 @@ export interface KeyValueStorage {
   set(items: Record<string, unknown>): Promise<void>;
 }
 
+const UNDEFINED_SNAPSHOT_VALUE = {};
+
+export function createSnapshotStorage(storage: KeyValueStorage, initial: Record<string, unknown>): KeyValueStorage {
+  const cache: Record<string, unknown> = Object.create(null);
+  for (const [key, value] of Object.entries(initial)) {
+    cache[key] = value === undefined ? UNDEFINED_SNAPSHOT_VALUE : value;
+  }
+  return {
+    get(keys) {
+      const result: Record<string, unknown> = {};
+      let unseeded: string[] | null = null;
+      for (const key of keys) {
+        const cached = cache[key];
+        if (cached !== undefined) {
+          result[key] = cached === UNDEFINED_SNAPSHOT_VALUE ? undefined : cached;
+        } else if (unseeded) {
+          unseeded.push(key);
+        } else {
+          unseeded = [key];
+        }
+      }
+      if (unseeded === null) {
+        return Promise.resolve(result);
+      }
+      return storage.get(unseeded).then((items) => Object.assign(result, items));
+    },
+    async set(items) {
+      await storage.set(items);
+      for (const [key, value] of Object.entries(items)) {
+        if (cache[key] !== undefined) {
+          cache[key] = value === undefined ? UNDEFINED_SNAPSHOT_VALUE : value;
+        }
+      }
+    },
+  };
+}
+
 function createKeySlot<T>(storage: KeyValueStorage, key: string, parse: (value: unknown) => T | null) {
   return {
     async get() {
@@ -62,7 +99,7 @@ export function createSyncHistory(storage: KeyValueStorage): SyncHistory {
 }
 
 export function parseLastSuccess(at: unknown, summary: unknown): LastSuccess | null {
-  if (typeof at !== 'string' || Number.isNaN(Date.parse(at)) || !isSummary(summary)) {
+  if (typeof at !== 'string' || !parseableDateTime(at) || !isSummary(summary)) {
     return null;
   }
   return {
@@ -105,7 +142,7 @@ export function createSyncDiagnostics(storage: KeyValueStorage): SyncDiagnostics
       return parseAttempts(items[SYNC_ATTEMPTS_KEY]);
     },
     async setAttempts(attempts) {
-      await storage.set({ [SYNC_ATTEMPTS_KEY]: attempts.map(copyAttempt) });
+      await storage.set({ [SYNC_ATTEMPTS_KEY]: [...attempts] });
     },
   };
 }
@@ -120,10 +157,8 @@ export function createReauthTabs(storage: KeyValueStorage): {
   );
 }
 
-const VALID_ISO_TIMESTAMP = /^\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|02-(?:0[1-9]|1\d|2\d))T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
-
 function parseableDateTime(value: string): boolean {
-  return VALID_ISO_TIMESTAMP.test(value) || !Number.isNaN(Date.parse(value));
+  return !Number.isNaN(Date.parse(value));
 }
 
 function parseAttempts(value: unknown): SyncAttempt[] {
@@ -149,14 +184,6 @@ function parseAttempts(value: unknown): SyncAttempt[] {
     });
   }
   return attempts;
-}
-
-function copyAttempt(attempt: SyncAttempt): SyncAttempt {
-  return {
-    at: attempt.at,
-    sinceLastSuccessMs: attempt.sinceLastSuccessMs,
-    outcome: attempt.outcome,
-  };
 }
 
 function parseStoredToken(items: Record<string, unknown>): StoredGoogleToken | null {

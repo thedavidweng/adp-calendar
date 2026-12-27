@@ -20,16 +20,42 @@ import {
   GOOGLE_EMAIL_KEY,
   LAST_SUCCESS_AT_KEY,
   LAST_SUCCESS_SUMMARY_KEY,
+  POSITION_KEY,
+  REAUTH_TAB_ID_KEY,
   SHIFT_CALENDAR_ID_KEY,
+  SIGN_IN_NOTIFIED_KEY,
+  SYNC_ATTEMPTS_KEY,
   createCalendarIdStore,
   createReauthTabs,
+  createSnapshotStorage,
   createStoredState,
   createSyncDiagnostics,
   createSyncHistory,
   createTokenStore,
+  type KeyValueStorage,
 } from '../storage.ts';
 import { noticeForClick, noticeForSyncResult, REPORT_ISSUE_URL } from '../sync-status.ts';
 import { createSyncQueue, ensureDailySyncAlarm, syncRequestFor } from '../sync-trigger.ts';
+
+const SYNC_STORAGE_KEYS = [
+  REAUTH_TAB_ID_KEY,
+  GOOGLE_SIGNED_OUT_KEY,
+  TIME_ZONE_KEY,
+  GOOGLE_ACCESS_TOKEN_KEY,
+  GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
+  GOOGLE_EMAIL_KEY,
+  LAST_SUCCESS_AT_KEY,
+  LAST_SUCCESS_SUMMARY_KEY,
+  POSITION_KEY,
+  SHIFT_CALENDAR_ID_KEY,
+  SIGN_IN_NOTIFIED_KEY,
+  SYNC_ATTEMPTS_KEY,
+] as const;
+
+type SyncStorageSnapshot = {
+  storage: KeyValueStorage;
+  items: Record<string, unknown>;
+};
 
 export default defineBackground(() => {
   const enqueue = createSyncQueue();
@@ -122,12 +148,13 @@ export default defineBackground(() => {
 });
 
 async function runSignaledSync(request: { forced: boolean }, senderTabId: number | undefined) {
-  const tabs = createReauthTabs(extensionStorage());
+  const snapshot = await readSyncStorage();
+  const tabs = createReauthTabs(snapshot.storage);
   const decision = reauthSyncRequest(request, senderTabId, await tabs.get());
   if (decision?.clearReauthTab) {
     await tabs.clear();
   }
-  const result = await runExtensionSync(await syncDeps(decision?.forced ?? request.forced));
+  const result = await runExtensionSync(await syncDeps(decision?.forced ?? request.forced, snapshot));
   await notifyOutcome(result);
   return result;
 }
@@ -186,15 +213,18 @@ function googleSession(storage: ReturnType<typeof extensionStorage>, tokens = cr
   };
 }
 
-async function syncDeps(forced: boolean) {
+async function readSyncStorage(): Promise<SyncStorageSnapshot> {
   const storage = extensionStorage();
-  const items = await storage.get([
-    GOOGLE_SIGNED_OUT_KEY,
-    TIME_ZONE_KEY,
-    GOOGLE_ACCESS_TOKEN_KEY,
-    GOOGLE_ACCESS_TOKEN_EXPIRES_KEY,
-    GOOGLE_EMAIL_KEY,
-  ]);
+  const fetched = await storage.get(SYNC_STORAGE_KEYS);
+  const items: Record<string, unknown> = {};
+  for (const key of SYNC_STORAGE_KEYS) {
+    items[key] = key in fetched ? fetched[key] : null;
+  }
+  return { storage: createSnapshotStorage(storage, items), items };
+}
+
+async function syncDeps(forced: boolean, snapshot?: SyncStorageSnapshot) {
+  const { storage, items } = snapshot ?? (await readSyncStorage());
   return {
     forced,
     signedOut: items[GOOGLE_SIGNED_OUT_KEY] === true,
