@@ -20,7 +20,7 @@ export function buildMonthlyViewUrl(
     '?positionid=' + queryValue(positionId) +
     '&startdate=' + queryValue(startDate) +
     '&enddate=' + queryValue(endDate) +
-    '&pfId=&preventCache=' + queryValue(String(nowMs))
+    '&pfId=&preventCache=' + (Number.isFinite(nowMs) ? String(nowMs) : queryValue(String(nowMs)))
   );
 }
 

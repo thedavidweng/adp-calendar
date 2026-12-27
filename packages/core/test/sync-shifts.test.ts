@@ -9,6 +9,7 @@ import {
   SYNC_ATTEMPT_CAP,
   ShiftCalendarError,
   buildMonthlyViewUrl,
+  calendarPositionRequest,
   readPositionId,
   syncSchedule,
   type AdpSource,
@@ -1003,6 +1004,14 @@ describe('other Sync outcomes', () => {
 });
 
 describe('ADP source and Position fast paths', () => {
+  it('matches URL query semantics in calendar position requests', () => {
+    const prefix = 'https://workforcenow.adp.com/mascsr/timeoffrequest/ess/metaservices/emppositions/getemployeepositions/?';
+    expect(calendarPositionRequest(`${prefix}pfid=PF-SELECTED`)).toBe(true);
+    expect(calendarPositionRequest(`${prefix}pfid&pfid=PF-SELECTED`)).toBe(false);
+    expect(calendarPositionRequest(`${prefix}pfid= `)).toBe(false);
+    expect(calendarPositionRequest(`${prefix}pfid=\t`)).toBe(false);
+  });
+
   it('builds monthlyview URLs with form-encoded query values', () => {
     const expected = new URL('https://workforcenow.adp.com/mascsr/wfntlm/schedule/v1/monthlyview');
     expected.searchParams.set('positionid', 'POS 01!~');
@@ -1030,6 +1039,11 @@ describe('ADP source and Position fast paths', () => {
       '/TLMWeb/MDFHost?TLM_POSID=POS-0001',
     )}`;
     expect(readPositionId([encodedHrefKey])).toBe('POS-0001');
+  });
+
+  it('matches URL whitespace normalization in plain iframe sources', () => {
+    expect(readPositionId(['/TLMWeb/MDFHost?TLM_POSID=POS-0001 '])).toBe('POS-0001');
+    expect(readPositionId(['/TLMWeb/MDFHost?TLM_POSID=POS-\n0001'])).toBe('POS-0001');
   });
 });
 

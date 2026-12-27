@@ -2,30 +2,29 @@ import type { ListedShiftCalendarEvent, ShiftCalendarEvent, ShiftCalendarWhen } 
 
 export const CONCURRENCY = 6;
 
-export interface ReconciliationPlan {
-  toRestore: ShiftCalendarEvent[];
-  toDelete: string[];
-  toUpdate: ShiftCalendarEvent[];
-  toInsert: ShiftCalendarEvent[];
-}
+export type ReconciliationWrite =
+  | { op: 'restore' | 'update' | 'insert'; event: ShiftCalendarEvent }
+  | { op: 'delete'; id: string };
 
 export function planReconciliation(
   listed: readonly ListedShiftCalendarEvent[],
   desired: readonly ShiftCalendarEvent[],
   today: string,
-): ReconciliationPlan {
+): ReconciliationWrite[] {
   const wanted = new Map<string, ShiftCalendarEvent>();
   for (const event of desired) {
     wanted.set(event.id, event);
   }
-  const plan: ReconciliationPlan = { toRestore: [], toDelete: [], toUpdate: [], toInsert: [] };
+  const restores: ReconciliationWrite[] = [];
+  const updates: ReconciliationWrite[] = [];
+  const deletes: ReconciliationWrite[] = [];
 
   for (const event of listed) {
     const want = wanted.get(event.id);
     if (event.status === 'cancelled') {
       if (want) {
         wanted.delete(event.id);
-        plan.toRestore.push(want);
+        restores.push({ op: 'restore', event: want });
       }
       continue;
     }
@@ -33,18 +32,20 @@ export function planReconciliation(
       continue;
     }
     if (!want) {
-      plan.toDelete.push(event.id);
+      deletes.push({ op: 'delete', id: event.id });
       continue;
     }
     wanted.delete(event.id);
     if (!sameEvent(event, want)) {
-      plan.toUpdate.push(want);
+      updates.push({ op: 'update', event: want });
     }
   }
 
-  plan.toInsert = Array.from(wanted.values());
-
-  return plan;
+  const writes = [...restores, ...updates, ...deletes];
+  for (const event of wanted.values()) {
+    writes.push({ op: 'insert', event });
+  }
+  return writes;
 }
 
 export async function runBounded<T>(

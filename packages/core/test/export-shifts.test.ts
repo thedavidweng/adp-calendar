@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { shiftsToIcs } from '../src/ics.ts';
 import { exportSchedule, type AdpSource, type StateStore } from '../src/index.ts';
 import { addDays } from '../src/schedule-range.ts';
+import { addSeconds } from '../src/shift-time.ts';
 import { parseShifts } from '../src/shifts.ts';
 
 const fixturePath = resolve(
@@ -280,6 +281,11 @@ describe('Export of Shifts', () => {
     expect(negativeEvent).toContain(`DTEND;TZID=${timeZone}:20260927T153000`);
   });
 
+  it('keeps fractional fallback durations out of undefined time fields', () => {
+    expect(addSeconds('2026-01-01', '00:00:00', 1.5)).toEqual({ date: '2026-01-01', time: '00:00:1.5' });
+    expect(addSeconds('2026-01-01', '00:00:00', -1.5)).toEqual({ date: '2025-12-31', time: '23:59:58.5' });
+  });
+
   it('returns identical ICS text across repeated exports in one time zone', () => {
     const parsed = parseShifts(octoberFixture);
     expect(parsed.ok).toBe(true);
@@ -338,6 +344,9 @@ describe('Export of Shifts', () => {
       ['2024-01-01', -1, '2023-12-31'],
       ['1900-02-28', 1, '1900-03-01'],
       ['2000-02-28', 1, '2000-02-29'],
+      ['2026-02-29', 0, '2026-03-01'],
+      ['2026-02-29', 1, '2026-03-02'],
+      ['9999-12-31', 1, '10000-01-01'],
       ['2026-10-31', 90, '2027-01-29'],
     ] as const;
     for (const [date, days, expected] of cases) {
