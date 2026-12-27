@@ -1,4 +1,5 @@
 const BASE = 'https://workforcenow.adp.com';
+const URL_WHITESPACE = /[\t\n\r]/;
 
 export function readPositionId(iframeSrcs: readonly string[]): string | null {
   for (const src of iframeSrcs) {
@@ -14,7 +15,7 @@ function positionFromSrc(src: string): string | null {
   if (!src || (!src.includes('%') && !src.includes('TLM_POSID') && !src.includes('href'))) {
     return null;
   }
-  if (!src.includes('href') && !src.includes('%')) {
+  if (!src.includes('href') && !src.includes('%') && !needsUrlNormalization(src)) {
     return clean(plainPositionValue(src));
   }
   let url: URL;
@@ -36,6 +37,10 @@ function positionFromSrc(src: string): string | null {
     }
   }
   return clean(url.searchParams.get('TLM_POSID'));
+}
+
+function needsUrlNormalization(src: string): boolean {
+  return src.charCodeAt(0) <= 0x20 || src.charCodeAt(src.length - 1) <= 0x20 || URL_WHITESPACE.test(src);
 }
 
 function plainPositionValue(src: string): string | null {

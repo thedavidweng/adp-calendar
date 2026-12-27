@@ -1031,6 +1031,11 @@ describe('ADP source and Position fast paths', () => {
     )}`;
     expect(readPositionId([encodedHrefKey])).toBe('POS-0001');
   });
+
+  it('matches URL whitespace normalization in plain iframe sources', () => {
+    expect(readPositionId(['/TLMWeb/MDFHost?TLM_POSID=POS-0001 '])).toBe('POS-0001');
+    expect(readPositionId(['/TLMWeb/MDFHost?TLM_POSID=POS-\n0001'])).toBe('POS-0001');
+  });
 });
 
 function trackedState(initial: string | null): { state: StateStore; position: () => string | null } {
