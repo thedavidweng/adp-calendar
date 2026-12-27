@@ -4,14 +4,17 @@ import { createIframeScan, downloadText, iframeSrcs, mountPanel } from './dom.ts
 import { t } from './i18n.ts';
 import { readPageResponse } from './page-fetch.ts';
 import { startUserscript } from './shell.ts';
-import { TIME_ZONE_KEY, createGmState, registerTimeZoneMenu } from './state.ts';
+import { TIME_ZONE_KEY, createGmState, createGmStateSync, createPositionClearGuard, registerTimeZoneMenu } from './state.ts';
 
-const state = createGmState({
-  getValue: (key) => GM_getValue(key, null),
-  setValue: (key, value) => {
-    GM_setValue(key, value);
+const state = createGmState(
+  {
+    getValue: (key) => GM_getValue(key, null),
+    setValue: (key, value) => {
+      GM_setValue(key, value);
+    },
   },
-});
+  createGmStateSync(),
+);
 
 function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -30,7 +33,7 @@ const ui = startUserscript({
     exportSchedule({
       adp: createPageAdpSource((url) => readPageResponse(pageFetch, url)),
       clock: { now: () => new Date() },
-      state,
+      state: createPositionClearGuard(state),
       timeZone: await state.getTimeZone(browserTimeZone()),
     }),
 });

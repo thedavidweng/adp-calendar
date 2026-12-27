@@ -7,8 +7,10 @@ const encoded = `https://workforcenow.adp.com/theme/legacyAppShell.html?href=${e
   '/TLMWeb/MDFHost?pg=430&TLM_POSID=POS-0001',
 )}`;
 
-function memoryState(positionId: string | null): StateStore & { saved: string | null; reads: number; writes: number } {
-  const state = { saved: positionId, reads: 0, writes: 0 };
+function memoryState(
+  positionId: string | null,
+): StateStore & { saved: string | null; reads: number; writes: number; revision: number; positionRevision(): number } {
+  const state = { saved: positionId, reads: 0, writes: 0, revision: 0 };
   return {
     get saved() {
       return state.saved;
@@ -22,15 +24,23 @@ function memoryState(positionId: string | null): StateStore & { saved: string | 
     get writes() {
       return state.writes;
     },
+    get revision() {
+      return state.revision;
+    },
+    positionRevision() {
+      return state.revision;
+    },
     async getPositionId() {
       state.reads += 1;
       return state.saved;
     },
     async setPositionId(next) {
       state.writes += 1;
+      state.revision += 1;
       state.saved = next;
     },
     async clearPositionId() {
+      state.revision += 1;
       state.saved = null;
     },
   };
@@ -302,6 +312,20 @@ describe('userscript Export panel', () => {
     expect(state.saved).toBe('POS-0001');
     expect(state.writes).toBe(1);
     expect(state.reads).toBe(1);
+  });
+
+  it('rereads the Position after a synced storage change', async () => {
+    const state = memoryState(null);
+    const ui = fakeDom([encoded]);
+    const shell = startUserscript({ dom: ui.dom, state, runExport: async () => ok() });
+
+    await shell.rescan();
+    expect(state.reads).toBe(1);
+    await state.setPositionId('POS-0002');
+    await shell.rescan();
+
+    expect(state.reads).toBe(2);
+    expect(state.saved).toBe('POS-0001');
   });
 
   it('does not re-render an unchanged hint', async () => {

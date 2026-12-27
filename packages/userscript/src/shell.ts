@@ -25,6 +25,10 @@ export interface ShellDom {
   download(filename: string, body: string): void;
 }
 
+export interface ShellStateStore extends StateStore {
+  positionRevision?(): number;
+}
+
 export interface UserscriptShell {
   rescan(srcs?: readonly string[]): Promise<void>;
   /** Called after the current ADP Calendar revealed a Position, which counts as reopening Calendar. */
@@ -58,7 +62,7 @@ function samePanelView(left: PanelView | null, right: PanelView): boolean {
 
 export function startUserscript(deps: {
   dom: ShellDom;
-  state: StateStore;
+  state: ShellStateStore;
   runExport: () => Promise<ExportResult>;
 }): UserscriptShell {
   let panel: ExportPanel | null = null;
@@ -67,10 +71,15 @@ export function startUserscript(deps: {
   let rejectedPositionId: string | null = null;
   let sawScheduleLeave = false;
   let lastSavedPositionId: string | null = null;
+  let lastPositionRevision: number | undefined;
   let lastRendered: PanelView | null = null;
 
   function view(): PanelView {
     return { label: busy ? t('exporting') : t('exportButton'), busy, message };
+  }
+
+  function statePositionRevision(): number | undefined {
+    return deps.state.positionRevision?.();
   }
 
   function render(): void {
@@ -134,6 +143,7 @@ export function startUserscript(deps: {
           sawScheduleLeave = !readPositionId(deps.dom.iframeSrcs());
           await deps.state.clearPositionId();
           lastSavedPositionId = null;
+          lastPositionRevision = statePositionRevision();
           show({ text: t('openCalendarAgain'), tone: 'error' });
           return;
         case 'shape-drift':
@@ -176,13 +186,14 @@ export function startUserscript(deps: {
   }
 
   async function savePosition(positionId: string): Promise<void> {
-    if (lastSavedPositionId === positionId) {
+    if (lastSavedPositionId === positionId && lastPositionRevision === statePositionRevision()) {
       return;
     }
     if ((await deps.state.getPositionId()) !== positionId) {
       await deps.state.setPositionId(positionId);
     }
     lastSavedPositionId = positionId;
+    lastPositionRevision = statePositionRevision();
   }
 
   /** Returns whether a stale "open Calendar" hint was cleared. */
