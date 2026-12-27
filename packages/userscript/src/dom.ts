@@ -141,7 +141,7 @@ function sameView(left: PanelView | null, right: PanelView): boolean {
   return left !== null && left.label === right.label && left.busy === right.busy && sameMessage(left.message, right.message);
 }
 
-export function mountPanel(initial: PanelView, onExport: () => void, closeLabel: string): ExportPanel {
+export function mountPanel(initial: PanelView, onExport: () => void, closeLabel: string, onDismiss?: () => void): ExportPanel {
   document.getElementById(HOST_ID)?.remove();
   const host = document.createElement('div');
   host.id = HOST_ID;
@@ -160,6 +160,7 @@ export function mountPanel(initial: PanelView, onExport: () => void, closeLabel:
   close.title = closeLabel;
   close.addEventListener('click', () => {
     message.hidden = true;
+    onDismiss?.();
   });
   button.addEventListener('click', onExport);
   (document.body ?? document.documentElement).appendChild(host);

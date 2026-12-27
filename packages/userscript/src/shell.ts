@@ -21,7 +21,7 @@ export interface ExportPanel {
 
 export interface ShellDom {
   iframeSrcs(): readonly string[];
-  mountPanel(view: PanelView, onExport: () => void): ExportPanel;
+  mountPanel(view: PanelView, onExport: () => void, onMessageDismiss?: () => void): ExportPanel;
   download(filename: string, body: string): void;
 }
 
@@ -76,9 +76,18 @@ export function startUserscript(deps: {
   function render(): void {
     const next = view();
     if (!panel) {
-      panel = deps.dom.mountPanel(next, () => {
-        void exportNow();
-      });
+      panel = deps.dom.mountPanel(
+        next,
+        () => {
+          void exportNow();
+        },
+        () => {
+          if (message) {
+            message = null;
+            render();
+          }
+        },
+      );
       lastRendered = next;
       return;
     }

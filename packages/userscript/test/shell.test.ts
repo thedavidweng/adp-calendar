@@ -40,6 +40,7 @@ function fakeDom(srcs: string[]): {
   dom: ShellDom;
   view: () => PanelView;
   click: () => Promise<void>;
+  dismiss: () => void;
   downloads: Array<{ filename: string; body: string }>;
   setSrcs: (next: string[]) => void;
   mountCount: () => number;
@@ -48,6 +49,7 @@ function fakeDom(srcs: string[]): {
 } {
   let current: PanelView = { label: '', busy: false, message: null };
   let onExport: (() => void) | null = null;
+  let onMessageDismiss: (() => void) | null = null;
   let mounts = 0;
   let renders = 0;
   let iframeReads = 0;
@@ -66,15 +68,19 @@ function fakeDom(srcs: string[]): {
       onExport?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
+    dismiss() {
+      onMessageDismiss?.();
+    },
     dom: {
       iframeSrcs: () => {
         iframeReads += 1;
         return frames;
       },
-      mountPanel(initial, click) {
+      mountPanel(initial, click, dismiss) {
         mounts += 1;
         current = initial;
         onExport = click;
+        onMessageDismiss = dismiss ?? null;
         return {
           render(next) {
             renders += 1;
@@ -307,6 +313,21 @@ describe('userscript Export panel', () => {
     await ui.click();
 
     expect(ui.renders()).toBe(1);
+  });
+
+  it('shows the hint again after it is dismissed', async () => {
+    const ui = fakeDom([]);
+    const shell = startUserscript({ dom: ui.dom, state: memoryState(null), runExport: async () => ok() });
+
+    await shell.rescan();
+    await ui.click();
+    expect(ui.view().message).toEqual({ text: openCalendar, tone: 'info' });
+    ui.dismiss();
+    expect(ui.view().message).toBeNull();
+    await ui.click();
+
+    expect(ui.view().message).toEqual({ text: openCalendar, tone: 'info' });
+    expect(ui.renders()).toBe(3);
   });
 
   it('reads the Position once for one export', async () => {

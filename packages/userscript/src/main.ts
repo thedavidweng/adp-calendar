@@ -22,7 +22,7 @@ const pageFetch = unsafeWindow.fetch.bind(unsafeWindow);
 const ui = startUserscript({
   dom: {
     iframeSrcs: () => iframeSrcs(document),
-    mountPanel: (view, onExport) => mountPanel(view, onExport, t('close')),
+    mountPanel: (view, onExport, onMessageDismiss) => mountPanel(view, onExport, t('close'), onMessageDismiss),
     download: downloadText,
   },
   state,
