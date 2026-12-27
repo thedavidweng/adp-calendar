@@ -1,10 +1,18 @@
 import type { StateStore, SyncDiagnostics, SyncHistory } from '@adp-calendar/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runExtensionSync } from '../src/run-sync.ts';
 import {
+  createCalendarIdStore,
+  createSnapshotStorage,
+  createStoredState,
+  createSyncDiagnostics,
   createSyncHistory,
   LAST_SUCCESS_AT_KEY,
   LAST_SUCCESS_SUMMARY_KEY,
+  POSITION_KEY,
+  SHIFT_CALENDAR_ID_KEY,
+  SIGN_IN_NOTIFIED_KEY,
+  SYNC_ATTEMPTS_KEY,
   type KeyValueStorage,
 } from '../src/storage.ts';
 import { lastSuccessText, type MessageKey } from '../src/sync-status.ts';
@@ -270,6 +278,59 @@ describe('Sync triggers', () => {
 
     expect(result).toEqual({ ok: false, reason: 'google-auth' });
     expect(launches).toBe(2);
+  });
+});
+
+describe('snapshot storage', () => {
+  it('serves seeded keys from memory, writes through, and falls back only for unseeded keys', async () => {
+    const storage = memoryStorage({ unseeded: 'stored' });
+    const get = vi.spyOn(storage, 'get');
+    const snapshot = createSnapshotStorage(storage, { seeded: 'initial', missing: null });
+
+    expect(await snapshot.get(['seeded', 'missing'])).toEqual({ seeded: 'initial', missing: null });
+    expect(get).not.toHaveBeenCalled();
+
+    await snapshot.set({ seeded: 'updated' });
+    expect(await snapshot.get(['seeded'])).toEqual({ seeded: 'updated' });
+    expect(get).not.toHaveBeenCalled();
+
+    expect(await snapshot.get(['seeded', 'unseeded'])).toEqual({ seeded: 'updated', unseeded: 'stored' });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenLastCalledWith(['unseeded']);
+  });
+
+  it('serves every sync store from one snapshot without more storage reads', async () => {
+    const attempt = { at: now, sinceLastSuccessMs: null, outcome: 'success' as const };
+    const storage = memoryStorage({
+      [POSITION_KEY]: 'POS-1',
+      [SHIFT_CALENDAR_ID_KEY]: 'cal-1',
+      [LAST_SUCCESS_AT_KEY]: recent.at,
+      [LAST_SUCCESS_SUMMARY_KEY]: recent.summary,
+      [SIGN_IN_NOTIFIED_KEY]: false,
+      [SYNC_ATTEMPTS_KEY]: [attempt],
+    });
+    const initial = await storage.get([
+      POSITION_KEY,
+      SHIFT_CALENDAR_ID_KEY,
+      LAST_SUCCESS_AT_KEY,
+      LAST_SUCCESS_SUMMARY_KEY,
+      SIGN_IN_NOTIFIED_KEY,
+      SYNC_ATTEMPTS_KEY,
+    ]);
+    const get = vi.spyOn(storage, 'get');
+    const snapshot = createSnapshotStorage(storage, initial);
+    const state = createStoredState(snapshot);
+    const diagnostics = createSyncDiagnostics(snapshot);
+
+    expect(await state.getPositionId()).toBe('POS-1');
+    expect(await createSyncHistory(snapshot).getLastSuccess()).toEqual(recent);
+    expect(await diagnostics.getSignInNotified()).toBe(false);
+    expect(await diagnostics.getAttempts()).toEqual([attempt]);
+    expect(await createCalendarIdStore(snapshot).load()).toBe('cal-1');
+
+    await state.setPositionId('POS-2');
+    expect(await state.getPositionId()).toBe('POS-2');
+    expect(get).not.toHaveBeenCalled();
   });
 });
 

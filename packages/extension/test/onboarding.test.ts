@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ShiftCalendar, ShiftCalendarEvent, StateStore, SyncDiagnostics } from '@adp-calendar/core';
 import { describe, expect, it, vi } from 'vitest';
+import { createExportSnapshotStorage } from '../src/export-ics.ts';
 import { extensionCommand, ONBOARDING_PAGE, onboardingStep } from '../src/onboarding.ts';
 import { runExtensionSync } from '../src/run-sync.ts';
 import {
@@ -22,6 +23,7 @@ import {
   LAST_SUCCESS_SUMMARY_KEY,
   POSITION_KEY,
   SHIFT_CALENDAR_ID_KEY,
+  createStoredState,
   createTokenStore,
   type KeyValueStorage,
 } from '../src/storage.ts';
@@ -150,6 +152,20 @@ describe('onboarding steps', () => {
 });
 
 describe('time zone override', () => {
+  it('batches Position and time zone reads for ICS export snapshots', async () => {
+    const storage = memoryStorage({ [POSITION_KEY]: 'POS-1', [TIME_ZONE_KEY]: 'America/Toronto' });
+    const get = vi.spyOn(storage, 'get');
+    const snapshot = await createExportSnapshotStorage(storage);
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith([POSITION_KEY, TIME_ZONE_KEY]);
+
+    get.mockClear();
+    expect(await createStoredState(snapshot).getPositionId()).toBe('POS-1');
+    expect(await timeZoneForSync(snapshot, 'America/Vancouver')).toBe('America/Toronto');
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it('uses the browser zone until a valid override is saved', async () => {
     const storage = memoryStorage();
     expect(await timeZoneForSync(storage, 'America/Vancouver')).toBe('America/Vancouver');
