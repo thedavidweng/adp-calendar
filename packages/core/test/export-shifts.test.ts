@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { shiftsToIcs } from '../src/ics.ts';
 import { exportSchedule, type AdpSource, type StateStore } from '../src/index.ts';
 import { addDays } from '../src/schedule-range.ts';
+import { addSeconds } from '../src/shift-time.ts';
 import { parseShifts } from '../src/shifts.ts';
 
 const fixturePath = resolve(
@@ -278,6 +279,11 @@ describe('Export of Shifts', () => {
       .find((block) => block.includes('UID:adpsshiftobj-1@adp-schedule-export'));
     expect(negativeEvent).toContain(`DTSTART;TZID=${timeZone}:20260925T133000`);
     expect(negativeEvent).toContain(`DTEND;TZID=${timeZone}:20260927T153000`);
+  });
+
+  it('keeps fractional fallback durations out of undefined time fields', () => {
+    expect(addSeconds('2026-01-01', '00:00:00', 1.5)).toEqual({ date: '2026-01-01', time: '00:00:1.5' });
+    expect(addSeconds('2026-01-01', '00:00:00', -1.5)).toEqual({ date: '2025-12-31', time: '23:59:58.5' });
   });
 
   it('returns identical ICS text across repeated exports in one time zone', () => {
