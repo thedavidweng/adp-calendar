@@ -1,3 +1,4 @@
+import { t } from './i18n.ts';
 import type { ExportPanel, PanelView } from './shell.ts';
 
 const HOST_ID = 'adp-calendar-export';
@@ -86,6 +87,11 @@ const STYLE = `
 .export:active { transform: translateY(1px); }
 .export:disabled { opacity: 0.7; cursor: progress; }
 .export:focus-visible, .close:focus-visible { outline: 2px solid #2457f5; outline-offset: 2px; }
+/* Both labels sit in the label's box (zero-height, hidden), so "Export .ics" and "Exporting…" share one width. */
+.label { display: inline-flex; flex-direction: column; }
+.label::before { content: attr(data-idle); }
+.label::after { content: attr(data-busy); }
+.label::before, .label::after { height: 0; overflow: hidden; visibility: hidden; }
 .export svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @media (prefers-reduced-motion: reduce) { .export { transition: none; } }
 `;
@@ -156,6 +162,8 @@ export function mountPanel(initial: PanelView, onExport: () => void, closeLabel:
   const close = shadow.querySelector<HTMLButtonElement>('.close')!;
   const button = shadow.querySelector<HTMLButtonElement>('.export')!;
   const label = shadow.querySelector<HTMLElement>('.label')!;
+  label.dataset.idle = t('exportButton');
+  label.dataset.busy = t('exporting');
   close.setAttribute('aria-label', closeLabel);
   close.title = closeLabel;
   close.addEventListener('click', () => {
