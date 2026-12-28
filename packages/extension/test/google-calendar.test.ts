@@ -4,6 +4,7 @@ import { createGoogleShiftCalendar } from '../src/google-calendar.ts';
 import { localDateTime, rfc3339At } from '../src/google-calendar-time.ts';
 
 const timeZone = 'America/Vancouver';
+const dstTimeZone = 'America/Los_Angeles';
 
 function wallClock(instant: Date, zone: string): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -100,6 +101,17 @@ describe('Google Calendar time conversion', () => {
     ['2026-11-01T09:00:00Z', '2026-11-01T01:00:00'],
     ['2026-11-08T10:00:00Z', '2026-11-08T02:00:00'],
   ])('normalizes a fall-back instant %s', (dateTime, expected) => {
+    expect(localDateTime(dateTime, dstTimeZone)).toBe(expected);
+  });
+
+  // BC remains on UTC-07 after March 2026; IANA tzdb 2026b records the change.
+  // https://news.gov.bc.ca/releases/2026AG0013-000209
+  // https://www.iana.org/time-zones/releases/2026b
+  it.each([
+    ['2026-11-01T08:59:59Z', '2026-11-01T01:59:59'],
+    ['2026-11-01T09:00:00Z', '2026-11-01T02:00:00'],
+    ['2026-11-08T10:00:00Z', '2026-11-08T03:00:00'],
+  ])('keeps Vancouver at UTC-07 around the former fall-back instant %s', (dateTime, expected) => {
     expect(localDateTime(dateTime, timeZone)).toBe(expected);
   });
 
@@ -117,7 +129,8 @@ describe('Google Calendar time conversion', () => {
     ['2026-03-08', '01:59:59', timeZone, '2026-03-08T01:59:59-08:00'],
     ['2026-03-08', '03:00:00', timeZone, '2026-03-08T03:00:00-07:00'],
     ['2026-10-31', '23:30:00', timeZone, '2026-10-31T23:30:00-07:00'],
-    ['2026-11-01', '02:30:00', timeZone, '2026-11-01T02:30:00-08:00'],
+    ['2026-11-01', '02:30:00', dstTimeZone, '2026-11-01T02:30:00-08:00'],
+    ['2026-11-01', '02:30:00', timeZone, '2026-11-01T02:30:00-07:00'],
     ['2026-01-15', '05:45:00', 'Asia/Kathmandu', '2026-01-15T05:45:00+05:45'],
     ['2026-01-15', '10:30:00', 'Australia/Adelaide', '2026-01-15T10:30:00+10:30'],
   ])('writes %s %s in %s with the exact UTC offset', (date, time, zone, expected) => {
@@ -393,20 +406,21 @@ describe('Google Shift Calendar', () => {
   });
 
   it.each([
-    ['2026-03-07', '2026-03-09', '2026-03-07T00:00:00-08:00', '2026-03-10T00:00:00-07:00'],
-    ['2026-10-31', '2026-11-02', '2026-10-31T00:00:00-07:00', '2026-11-03T00:00:00-08:00'],
-  ])('uses the correct UTC offset across a DST transition (%s)', async (startDate, endDate, timeMin, timeMax) => {
+    [timeZone, '2026-03-07', '2026-03-09', '2026-03-07T00:00:00-08:00', '2026-03-10T00:00:00-07:00'],
+    [dstTimeZone, '2026-10-31', '2026-11-02', '2026-10-31T00:00:00-07:00', '2026-11-03T00:00:00-08:00'],
+    [timeZone, '2026-10-31', '2026-11-02', '2026-10-31T00:00:00-07:00', '2026-11-03T00:00:00-07:00'],
+  ])('uses the correct UTC offset in %s from %s through %s', async (zone, startDate, endDate, timeMin, timeMax) => {
     const { fetchImpl, calls } = mockFetch([
       { path: '/calendar/v3/calendars/cal-1/events', status: 200, body: { items: [] } },
     ]);
     const calendar = createGoogleShiftCalendar(fetchImpl, 'ya29.token', memoryIds());
 
-    await calendar.list('cal-1', { startDate, endDate, timeZone });
+    await calendar.list('cal-1', { startDate, endDate, timeZone: zone });
 
     const url = new URL(calls[0]?.url ?? '');
     expect(url.searchParams.get('timeMin')).toBe(timeMin);
     expect(url.searchParams.get('timeMax')).toBe(timeMax);
-    expect(wallClock(new Date(timeMin), timeZone)).toBe(`${startDate}T00:00:00`);
+    expect(wallClock(new Date(timeMin), zone)).toBe(`${startDate}T00:00:00`);
   });
 
   it('sends an all-day Holiday as a transparent date event', async () => {

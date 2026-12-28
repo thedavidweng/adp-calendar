@@ -15,8 +15,8 @@ concurrency:
 jobs:
   workflow-lint:
     name: Workflow lint
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -29,3 +29,19 @@ jobs:
         uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0
         with:
           profile: default
+
+      - name: Set up project tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache_save: ${{ github.event_name == 'push' }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run project gate
+        run: mise run gate
+
+      - name: Verify build outputs
+        run: |
+          test -s packages/userscript/dist/adp-schedule-export.user.js
+          python3 -m json.tool packages/extension/.output/chrome-mv3/manifest.json > /dev/null
