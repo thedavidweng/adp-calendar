@@ -250,32 +250,6 @@ code {
   text-align: center;
 }
 
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 12px 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.8);
-  box-shadow: var(--shadow-s);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.eyebrow__tag {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 600;
-}
 
 .hero h1 {
   margin-top: 24px;
@@ -549,7 +523,6 @@ code {
   padding: 6px 8px;
   border-radius: 8px;
   background: var(--accent-soft);
-  border-left: 3px solid var(--accent);
   color: var(--accent-ink);
   font-size: 11px;
   line-height: 1.35;
@@ -565,7 +538,6 @@ code {
 
 .ev--other {
   background: #f1f2f5;
-  border-left-color: #b9bfcb;
   color: var(--muted);
 }
 
@@ -581,7 +553,6 @@ code {
   top: 2px;
   height: auto;
   background: #e8f6ee;
-  border-left-color: var(--green);
   color: #0f6b3a;
 }
 
@@ -1045,7 +1016,6 @@ code {
   padding: 14px 16px;
   border-radius: 12px;
   background: var(--accent-soft);
-  border-left: 4px solid var(--accent);
   font-size: 13px;
   color: var(--accent-ink);
 }
@@ -1344,26 +1314,6 @@ code {
   margin-top: 28px;
 }
 
-.badge {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  margin-bottom: 18px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.badge--gray {
-  background: var(--wash);
-  color: var(--muted);
-  border: 1px solid var(--line);
-}
 
 .reqs {
   display: grid;
